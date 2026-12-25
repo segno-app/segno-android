@@ -1,0 +1,18 @@
+# Core set of the reduced preview suite (TS-2): `run_suite.py --preview <base-ref>` always runs these classes, plus every
+# class that signs in to the real QA server (found automatically, see run_suite.discover_qa), plus the classes changed or
+# covering touched code since <base-ref>. One class per line, as run_suite.py names it (simple name, FQN outside
+# io.github.segno_app.android); `#` starts a comment. An unknown name fails the run.
+# Proportionality: one smoke per core function. The full kept device set is what
+# `run_suite.py` without --preview runs.
+
+PlaybackDeviceTest              # playback and gapless: decoder pre-skip, sample-exact FLAC/Opus transitions
+Ca2DeviceTest                   # music cache through UI, service and storage, airplane mode (settings-test)
+OfflineLifecycleDeviceTest      # kept music: service restart keeps the saved window
+Dl1DeviceTest                   # downloads: kept-set downloads as a data-transfer job
+Aa3StartQueueDeviceTest         # car basics: empty voice query, playback resumption (the local queue copy, offline)
+SessionDeviceTest               # sign-in: refused token opens the re-login sheet, sign-out shows the sign-in screen; cleartext policy
+Lg1LoginDeviceTest              # sign-in screen on the fake server: scheme check, errors, recent servers
+Sg7aStationDeviceTest           # DJs: start and refill through UI and service
+ConnectHandoverDeviceTest       # Segno Connect: follow, handovers, takeover, leases, edits (needs a local Segno + test device:
+                                # tools/segno-connect-client/handover.py; settings-test for airplane mode)
+ConnectOfflineDeviceTest        # Segno Connect offline: flight-mode plays, long outage, offline views (same runner)

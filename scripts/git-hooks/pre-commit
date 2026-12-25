@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Pre-commit secret scan (enabled once per clone with `git config core.hooksPath scripts/git-hooks`).
+# Same check as scripts/safe-commit.sh; the scan's own exit status decides, nothing is piped.
+set -euo pipefail
+root=$(git rev-parse --show-toplevel)
+if ! python3 -I "$root/tools/common/secret_scan.py" --root "$root"; then
+  echo "pre-commit: secret_scan found something; commit refused" >&2
+  exit 1
+fi

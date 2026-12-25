@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Signs the APK that GitHub built for a tag, and puts it into the draft of that release:  scripts/sign-release v<version>
+# The key stays on this computer: ~/.segno-release.properties names it (docs/releasing.md). It publishes nothing.
+# With --dry-run <unsigned.apk> it signs a local file into the current folder and leaves GitHub alone.
+set -euo pipefail
+usage="usage: sign-release v<version> | sign-release --dry-run <unsigned.apk>"
+here=$(cd "$(dirname "$0")" && pwd)
+[[ -n ${ANDROID_HOME:-} ]] || source "$here/lib/env.sh"
+repo=segno-app/segno-android
+# The certificate of every Segno for Android. Android installs an update only when it has the same one.
+certificate=8c9298b68b8533a79e5fd30a2d6ea8c1600827ab6b6ce8232929c69b04513109
+version=$(sed -n 's/^segno\.versionName=//p' "$here/../gradle.properties")
+code=$(sed -n 's/^segno\.versionCode=//p' "$here/../gradle.properties")
+apk=segno-android-$version.apk
+tools=$ANDROID_HOME/build-tools/$(sed -n 's/^buildTools = "\(.*\)"/\1/p' "$here/../gradle/libs.versions.toml")
+stop() { echo "sign-release: $*" >&2; exit 1; }
+property() { SEGNO_PROPERTIES=$HOME/.segno-release.properties python3 -I "$here/../tools/common/javaprops.py" "$1"; }
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+case ${1:-} in
+  --dry-run) unsigned=${2:?$usage} ;;
+  v*) [[ $1 == "v$version" ]] || stop "the tag is $1, and gradle.properties says $version"
+    [[ $(gh release view "$1" --repo "$repo" --json isDraft --jq .isDraft) == true ]] || stop "$1 has no draft on GitHub"
+    gh release download "$1" --repo "$repo" --dir "$work" --pattern "segno-android-$version-unsigned.apk"
+    unsigned=$work/segno-android-$version-unsigned.apk ;;
+  *) echo "$usage" >&2; exit 2 ;;
+esac
+
+"$tools/aapt" dump badging "$unsigned" >"$work/badging"
+grep -qF "package: name='io.github.segno_app.android' versionCode='$code' versionName='$version' " "$work/badging" ||
+  stop "the APK is not io.github.segno_app.android $version ($code)"
+if grep -q application-debuggable "$work/badging"; then stop "the APK is a debug build"; fi
+grep -qxF "application-label:'Segno'" "$work/badging" || stop "the APK is a test build"
+python3 -I "$here/../tools/common/apk_path_scan.py" "$unsigned"
+[[ $version == *-pre* ]] || python3 -I "$here/../tools/bat-1a/check-apk.py" "$unsigned" absent
+
+"$tools/zipalign" -P 16 -f 4 "$unsigned" "$work/aligned.apk"
+# The passwords go through the environment, so no list of processes shows them.
+STORE_PASSWORD=$(property storePassword) KEY_PASSWORD=$(property keyPassword) "$tools/apksigner" sign \
+  --ks "$(property storeFile)" --ks-key-alias "$(property keyAlias)" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
+  --v4-signing-enabled false --out "$work/$apk" "$work/aligned.apk"
+"$tools/apksigner" verify --print-certs "$work/$apk" >"$work/certs"
+grep -q "certificate SHA-256 digest: $certificate\$" "$work/certs" || stop "signed with another key"
+(cd "$work" && shasum -a 256 "$apk" >"$apk.sha256" && cat "$apk.sha256")
+
+if [[ $1 == --dry-run ]]; then cp "$work/$apk" "$work/$apk.sha256" .; exit 0; fi
+gh release upload "$1" --repo "$repo" --clobber "$work/$apk" "$work/$apk.sha256"
+gh release delete-asset "$1" "segno-android-$version-unsigned.apk" --repo "$repo" --yes
+echo "The signed APK is in the draft: https://github.com/$repo/releases"

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Segno notification small icon: the S of the 16 px icon master, solid cells only. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M7,2H19.5V4.5H7ZM2,4.5H7V7H2ZM2,7H7V9.5H2ZM4.5,9.5H17V12H4.5ZM7,12H19.5V14.5H7ZM17,14.5H22V17H17ZM17,17H22V19.5H17ZM4.5,19.5H17V22H4.5Z"/>
+</vector>

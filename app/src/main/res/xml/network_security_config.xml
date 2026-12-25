@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- The app only talks to the Segno server the user signs in to, often over Tailscale
+         (WireGuard-encrypted) or the LAN, so plain http is allowed. The sign-in screen asks before
+         a password goes to a plain-http address (spec §12.1). -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

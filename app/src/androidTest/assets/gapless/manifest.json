@@ -1,0 +1,103 @@
+{
+  "flac": {
+    "rate": 44100,
+    "tracks": [
+      {
+        "frames": 91877,
+        "offsets": [
+          0,
+          45938,
+          87781
+        ],
+        "windows": "flac-1.s16"
+      },
+      {
+        "frames": 88211,
+        "offsets": [
+          0,
+          44105,
+          84115
+        ],
+        "windows": "flac-2.s16"
+      }
+    ]
+  },
+  "opus": {
+    "rate": 48000,
+    "tracks": [
+      {
+        "frames": 100003,
+        "offsets": [
+          0,
+          50001,
+          95907
+        ],
+        "windows": "opus-1.s16"
+      },
+      {
+        "frames": 96012,
+        "offsets": [
+          0,
+          48006,
+          91916
+        ],
+        "windows": "opus-2.s16"
+      }
+    ]
+  },
+  "m4a": {
+    "rate": 44100,
+    "tracks": [
+      {
+        "frames": 91877
+      },
+      {
+        "frames": 88211
+      }
+    ]
+  },
+  "vorbis": {
+    "rate": 44100,
+    "tracks": [
+      {
+        "frames": 91877
+      },
+      {
+        "frames": 88211
+      }
+    ]
+  },
+  "mp3": {
+    "rate": 44100,
+    "tracks": [
+      {
+        "frames": 91877
+      },
+      {
+        "frames": 88211
+      }
+    ]
+  },
+  "m4ams": {
+    "rate": 44100,
+    "tracks": [
+      {
+        "frames": 91877
+      },
+      {
+        "frames": 88211
+      }
+    ]
+  },
+  "m4aapple": {
+    "rate": 44100,
+    "tracks": [
+      {
+        "frames": 91877
+      },
+      {
+        "frames": 88211
+      }
+    ]
+  }
+}

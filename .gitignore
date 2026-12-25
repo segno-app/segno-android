@@ -1,0 +1,31 @@
+# Local dev credentials live outside the repo in ~/.segno-dev.properties; never copy them here.
+.segno-dev.properties
+*.segno-dev.properties
+local.properties
+
+# Library-derived and local-only material (real covers, keys, renders with real artwork)
+design/_local/
+.local/
+
+# Build output
+build/
+.gradle/
+.kotlin/
+captures/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Tooling
+.idea/
+*.iml
+.DS_Store
+node_modules/
+__pycache__/
+.claude/worktrees/
+.claude/settings.local.json
+
+# Maintainer overlay (private; see AGENTS.md)
+AGENTS.local.md
+.claude/agents

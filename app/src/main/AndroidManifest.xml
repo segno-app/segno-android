@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <!-- DL-1: offline downloads run as a user-initiated data transfer job. -->
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
+
+    <queries>
+        <package android:name="com.google.android.projection.gearhead" />
+        <package android:name="com.google.android.projection.gearhead.emulator" />
+        <package android:name="com.android.car.media" />
+        <package android:name="com.google.android.carassistant" />
+        <package android:name="com.android.systemui" />
+        <package android:name="android" />
+        <!-- Tailscale's automation receiver (connect/disconnect); package visibility for queryBroadcastReceivers. -->
+        <package android:name="com.tailscale.ipn" />
+    </queries>
+
+    <application
+        android:name=".SegnoApp"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:theme="@style/Theme.Segno"
+        android:networkSecurityConfig="@xml/network_security_config">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+            android:windowSoftInputMode="adjustResize">
+            <!-- Wide layouts: rotation is allowed. A rotation or resize recomposes instead of
+                 recreating the activity, so open sheets, Now Playing and scroll positions stay as they are; other
+                 configuration changes still recreate it. -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".playback.PlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
+                <action android:name="androidx.media3.session.MediaSessionService" />
+                <!-- Placeholder: test builds are not Android Auto media sources unless built with -Psegno.qaAuto=true (app/build.gradle.kts). -->
+                <action android:name="${autoBrowseAction}" />
+            </intent-filter>
+        </service>
+        <!-- AA-3: playback resumption (AutoLibraryCallback.onPlaybackResumption via Media3); off in unlisted test builds. -->
+        <receiver
+            android:name="androidx.media3.session.MediaButtonReceiver"
+            android:enabled="${mediaButtonReceiverEnabled}"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name=".cache.DownloadJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver
+            android:name=".cache.DownloadCancelReceiver"
+            android:exported="false" />
+        <provider
+            android:name=".artwork.ArtworkContentProvider"
+            android:authorities="${applicationId}.artwork"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <meta-data
+            android:name="${autoCarAppMetaData}"
+            android:resource="@xml/automotive_app_desc" />
+    </application>
+</manifest>

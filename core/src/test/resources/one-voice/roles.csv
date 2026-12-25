@@ -1,0 +1,11 @@
+# Generated from the shared One Voice colour rules; synthetic colours only.
+# Columns: playing colour, viewed album colour, whether the courtesy guard steps the dock back (clash).
+#8B3D71,#9B4051,false
+#9B4051,#438967,true
+#A1623A,#777777,false
+#777777,#426B9A,false
+#426B9A,#426B9A,false
+#BC5F70,#B66A31,false
+#BC5F70,#B66B31,true
+#BC5F70,#B66B31,true
+#B4608A,#BC5F70,false

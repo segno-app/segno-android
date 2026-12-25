@@ -1,0 +1,90 @@
+# For a tag v<version>: the tests, then the release APK without a signature, in a draft of the release. The signing key is
+# not on GitHub: scripts/sign-release signs that APK on the maintainer's computer and puts it into the draft, for a person
+# to read and publish. Started by hand this only builds: the APK is then at the end of the run's page.
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag, the version and the changelog agree
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^segno\.versionName=//p' gradle.properties)
+          [[ $GITHUB_REF_NAME == "v$version" ]] ||
+            { echo "::error::The tag is $GITHUB_REF_NAME, and gradle.properties says $version"; exit 1; }
+          scripts/release-notes "$version" >/dev/null
+
+  check:
+    needs: version
+    uses: ./.github/workflows/check.yml
+
+  apk:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # About shows the tag and the commit
+          persist-credentials: false
+      # No cache here: a release takes nothing that another run left behind.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: ./gradlew --no-daemon --no-build-cache :app:assembleRelease
+      - run: |
+          python3 -I tools/common/apk_path_scan.py app/build/outputs/apk/release/app-release-unsigned.apk
+          version=$(sed -n 's/^segno\.versionName=//p' gradle.properties)
+          [[ $version == *-pre* ]] || python3 -I tools/bat-1a/check-apk.py app/build/outputs/apk/release/app-release-unsigned.apk absent
+          mkdir files
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "files/segno-android-$version-unsigned.apk"
+          cp app/build/outputs/mapping/release/mapping.txt "files/segno-android-$version-mapping.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apk
+          path: files
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' # not by hand, even on a tag
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # the draft
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apk
+          path: files
+      - run: |
+          version=${GITHUB_REF_NAME#v}
+          scripts/release-notes "$version" >notes.md
+          # A second run replaces the files of the draft, and never touches a published release.
+          draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)
+          if [[ $draft == false ]]; then echo "::error::$GITHUB_REF_NAME is published already"; exit 1; fi
+          if [[ $draft == true ]]; then
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber files/*
+            exit
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "Segno for Android $version" --notes-file notes.md files/*
+        env:
+          GH_TOKEN: ${{ github.token }}

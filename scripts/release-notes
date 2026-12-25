@@ -1,0 +1,10 @@
+#!/bin/bash
+# Prints what CHANGELOG.md says about a version, for its release page: scripts/release-notes <version>
+# Stops when there is nothing, or when the heading still says that the version is not released.
+set -euo pipefail
+version=${1:?usage: release-notes <version>}
+cd "$(dirname "$0")/.."
+grep -qxF "## $version" CHANGELOG.md || { echo "CHANGELOG.md has no heading \"## $version\"" >&2; exit 1; }
+notes=$(awk -v heading="## $version" '$0 == heading { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md)
+[[ -n ${notes//[[:space:]]/} ]] || { echo "CHANGELOG.md says nothing about $version" >&2; exit 1; }
+echo "$notes"
