@@ -6,9 +6,11 @@ GitHub tests and builds a release, the maintainer signs it, and a person publish
    section in `CHANGELOG.md` (`## <version>`, no date). That section becomes the text of the release page. Run the
    device tests that the changes need (`docs/rules/devices.md`).
 2. Tag that commit `v<version>` and push the tag. The Release workflow runs the checks, builds the APK without a signature and
-   puts it into a draft release, with R8's mapping file (it makes crash reports readable).
+   puts it into a draft release, with R8's mapping file.
 3. `scripts/sign-release v<version>`: takes the unsigned APK from the draft, checks its id, version and contents, signs it, checks
-   the certificate, and puts `segno-android-<version>.apk` and its checksum into the draft in its place.
+   the certificate, and puts `segno-android-<version>.apk` and its checksum into the draft in its place. It moves the mapping
+   file, which makes crash reports readable, out of the draft into `<folder>/<version>/`. Name the folder once per clone:
+   `git config segno.mappingArchive <folder>`, or `<ssh host>:<folder>`.
 4. Install that APK over the last release on a phone or an emulator, and play something.
 5. Publish the draft.
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Signs the APK that GitHub built for a tag, and puts it into the draft of that release:  scripts/sign-release v<version>
+# It also moves R8's mapping file out of the draft, into the folder that `git config segno.mappingArchive` names.
 # The key stays on this computer: ~/.segno-release.properties names it (docs/releasing.md). It publishes nothing.
 # With --dry-run <unsigned.apk> it signs a local file into the current folder and leaves GitHub alone.
 set -euo pipefail
@@ -13,7 +14,11 @@ version=$(sed -n 's/^segno\.versionName=//p' "$here/../gradle.properties")
 code=$(sed -n 's/^segno\.versionCode=//p' "$here/../gradle.properties")
 apk=segno-android-$version.apk
 tools=$ANDROID_HOME/build-tools/$(sed -n 's/^buildTools = "\(.*\)"/\1/p' "$here/../gradle/libs.versions.toml")
+mapping=segno-android-$version-mapping.txt
 stop() { echo "sign-release: $*" >&2; exit 1; }
+# Runs a command where the mapping files are kept: a folder here, or <ssh host>:<folder>.
+archive=$(git -C "$here" config segno.mappingArchive || true)
+at_archive() { if [[ $archive == *:* ]]; then ssh "${archive%%:*}" "$1"; else bash -c "$1"; fi; }
 property() { SEGNO_PROPERTIES=$HOME/.segno-release.properties python3 -I "$here/../tools/common/javaprops.py" "$1"; }
 
 work=$(mktemp -d)
@@ -21,6 +26,7 @@ trap 'rm -rf "$work"' EXIT
 case ${1:-} in
   --dry-run) unsigned=${2:?$usage} ;;
   v*) [[ $1 == "v$version" ]] || stop "the tag is $1, and gradle.properties says $version"
+    [[ -n $archive ]] || stop "git config segno.mappingArchive names no folder for the mapping file (docs/releasing.md)"
     [[ $(gh release view "$1" --repo "$repo" --json isDraft --jq .isDraft) == true ]] || stop "$1 has no draft on GitHub"
     gh release download "$1" --repo "$repo" --dir "$work" --pattern "segno-android-$version-unsigned.apk"
     unsigned=$work/segno-android-$version-unsigned.apk ;;
@@ -46,5 +52,12 @@ grep -q "certificate SHA-256 digest: $certificate\$" "$work/certs" || stop "sign
 
 if [[ $1 == --dry-run ]]; then cp "$work/$apk" "$work/$apk.sha256" .; exit 0; fi
 gh release upload "$1" --repo "$repo" --clobber "$work/$apk" "$work/$apk.sha256"
+if gh release view "$1" --repo "$repo" --json assets --jq '.assets[].name' | grep -qxF "$mapping"; then
+  gh release download "$1" --repo "$repo" --dir "$work" --pattern "$mapping"
+  kept=${archive#*:}/$version
+  at_archive "mkdir -p '$kept' && cat >'$kept/$mapping'" <"$work/$mapping"
+  at_archive "cat '$kept/$mapping'" | cmp - "$work/$mapping" || stop "the kept mapping file differs"
+  gh release delete-asset "$1" "$mapping" --repo "$repo" --yes
+fi
 gh release delete-asset "$1" "segno-android-$version-unsigned.apk" --repo "$repo" --yes
 echo "The signed APK is in the draft: https://github.com/$repo/releases"
