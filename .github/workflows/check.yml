@@ -26,7 +26,13 @@ jobs:
           distribution: temurin
           java-version: 17
           cache: gradle
-      - run: ./gradlew --no-daemon assembleDebug :app:testDebugUnitTest :core:test :store:jvmTest
+      # A test that hangs: after 15 minutes the log gets what its threads do, and the run fails.
+      - run: |
+          (sleep 900; for test in $(pgrep -f 'Gradle Test Executor'); do jstack "$test"; done
+           pkill -f 'Gradle Test Executor') >threads.txt 2>&1 &
+          ./gradlew --no-daemon assembleDebug :app:testDebugUnitTest :core:test :store:jvmTest
+      - if: failure()
+        run: cat threads.txt
 
   tools:
     name: Tools
