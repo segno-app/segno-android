@@ -1323,7 +1323,12 @@ class OfflineLibraryTest {
         // The server goes away; the network state does not change and nothing is pending, so the download loop sleeps.
         reachable = false
         monotonic += 6 * 60_000L   // the next check is due
-        eventually("the ticker noticed") { !host.serverReachable.value && !cache.expiring }
+        // A check under way just now may still have found the server: then the one after it has to be due as well.
+        var dueAgain = System.nanoTime() + 6_000_000_000L
+        eventually("the ticker noticed") {
+            if (host.serverReachable.value && System.nanoTime() > dueAgain) { monotonic += 6 * 60_000L; dueAgain += 6_000_000_000L }
+            !host.serverReachable.value && !cache.expiring
+        }
     }
 
     /** OF-1c1 fake covers: [hold] keeps every fetch in flight until it is cancelled (a slow request). */
