@@ -3,7 +3,7 @@
 A fake Segno Connect device in Python 3 (standard library only, no pip): it signs in, follows `GET /api/v1/events`,
 keeps a live view like the apps' LiveStore and acts as a player without audio. Made for handover tests of Segno for Android,
 Segno for Mac and Segno itself. The contract is Segno's
-[API](https://github.com/segno-app/segno/blob/main/docs/api/api-v1.md), §7.9.
+[API](https://github.com/segno-app/segno/blob/v0.42.0/docs/api/api-v1.md), §7.9.
 
 **Never run it against the owner's Segno in automation.** Use a local Segno built from Segno main (below) or QA-Segno.
 It shows in everyone's device list while online (platform `test`, a player); always end it (`quit`, Ctrl-C,

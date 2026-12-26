@@ -116,7 +116,8 @@ gitignored `AGENTS.local.md` next to this file; when it exists, read it too (`CL
 - A behaviour change updates its owning doc in the same commit. Removing a feature removes its docs, scripts and config
   in the same commit. A superseded ADR or section is deleted, not bannered.
 - Code comments and test names cite § numbers, REQ, BP or ADR ids, never review files, dates or people.
-- A doc over about 60 KB gets trimmed or split before more is added. Specs use a neutral voice.
+- A doc over about 60 KB gets trimmed or split before more is added; normative reference specs (`design/spec.md`) are
+  exempt so they stay searchable in one place. Specs use a neutral voice.
 - The first code review also checks the docs: history notes, dated attributions or links to private notes in product docs, and
   behaviour changes without their doc change. Before a minor release, a second reviewer checks the API spec and
   behaviour rules against the code.

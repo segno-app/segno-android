@@ -28,11 +28,13 @@ jobs:
           cache: gradle
       # A test that hangs: after 15 minutes the log gets what its threads do, and the run fails.
       - run: |
-          (sleep 900; for test in $(pgrep -f 'Gradle Test Executor'); do jstack "$test"; done
-           pkill -f 'Gradle Test Executor') >threads.txt 2>&1 &
+          (sleep 900; for test in $(pgrep -f 'Gradle Test Executor' || true); do jstack "$test" || true; done
+           pkill -f 'Gradle Test Executor' || true) >threads.txt 2>&1 &
+          watchdog=$!
+          trap 'pkill -P "$watchdog" 2>/dev/null || true; kill "$watchdog" 2>/dev/null || true' EXIT
           ./gradlew --no-daemon assembleDebug :app:testDebugUnitTest :core:test :store:jvmTest
       - if: failure()
-        run: cat threads.txt
+        run: test -s threads.txt && cat threads.txt || true
 
   tools:
     name: Tools

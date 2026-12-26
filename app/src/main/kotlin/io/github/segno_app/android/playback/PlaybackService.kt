@@ -475,7 +475,9 @@ class PlaybackService : MediaLibraryService() {
             }
             override fun onCustomCommand(session: MediaSession, browser: MediaSession.ControllerInfo,
                 command: androidx.media3.session.SessionCommand, args: android.os.Bundle): ListenableFuture<androidx.media3.session.SessionResult> {
-                if (browser.uid != android.os.Process.myUid() && command.customAction !in OUTSIDE_COMMANDS)
+                val ownApp = browser.uid == android.os.Process.myUid() && !session.isMediaNotificationController(browser)
+                val car = browser.uid != android.os.Process.myUid() && ControllerTrust.isCarHost(browser.packageName)
+                if (!ownApp && (command.customAction !in OUTSIDE_COMMANDS || (connect?.viewer() != null && !car)))
                     return Futures.immediateFuture(androidx.media3.session.SessionResult(androidx.media3.session.SessionError.ERROR_PERMISSION_DENIED))
                 // Shuffle stays off while a station feeds the queue (BP-CONN-40).
                 if (command.customAction == SHUFFLE_REMAINING &&

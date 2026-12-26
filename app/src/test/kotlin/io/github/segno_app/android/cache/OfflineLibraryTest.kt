@@ -1314,19 +1314,19 @@ class OfflineLibraryTest {
     }
 
     @Test fun theTickerChecksReachabilityItselfSoAnOutageWithNoDownloadWorkPausesExpiry() = runBlocking {
-        var monotonic = 0L
+        val monotonic = java.util.concurrent.atomic.AtomicLong(0L)
         // OF-1b: the shared state's confirmation probe needs real time to pass as well (3 s), so the clock moves with it.
-        val clock = { monotonic + System.nanoTime() / 1_000_000 }
+        val clock = { monotonic.get() + System.nanoTime() / 1_000_000 }
         val host = library(housekeepingMs = 100, nowMs = clock, reachability = reach(nowMs = clock))
         eventually("first pass") { host.revision.value > 0 }
         assertTrue(host.serverReachable.value); assertTrue(cache.expiring)
         // The server goes away; the network state does not change and nothing is pending, so the download loop sleeps.
         reachable = false
-        monotonic += 6 * 60_000L   // the next check is due
+        monotonic.addAndGet(6 * 60_000L)   // the next check is due
         // A check under way just now may still have found the server: then the one after it has to be due as well.
         var dueAgain = System.nanoTime() + 6_000_000_000L
         eventually("the ticker noticed") {
-            if (host.serverReachable.value && System.nanoTime() > dueAgain) { monotonic += 6 * 60_000L; dueAgain += 6_000_000_000L }
+            if (host.serverReachable.value && System.nanoTime() > dueAgain) { monotonic.addAndGet(6 * 60_000L); dueAgain += 6_000_000_000L }
             !host.serverReachable.value && !cache.expiring
         }
     }

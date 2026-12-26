@@ -135,6 +135,9 @@ class ConnectLink(
      */
     fun reset() { close(); lastId = null; if (wanted) { backoffMs = MIN_BACKOFF_MS; connect() } }
 
+    /** Closes the old session's socket without reconnecting; the next [reset] opens the new session. */
+    fun detach() { close(); lastId = null }
+
     /**
      * The app quits (§7.9.16 step 9): after the release, the socket closes with [QUIT_CODE] "quit", so Segno shows this
      * phone gone at once instead of after its reconnect grace (§7.9.7, §11.1). It stays closed until [setWanted] true.

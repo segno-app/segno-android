@@ -89,9 +89,9 @@ fun SessionRoot(repository: SessionRepository,
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReloginSheet(repository: SessionRepository, session: Session, dismissed: Boolean, setDismissed: (Boolean) -> Unit) {
-    var password by remember { mutableStateOf("") }
-    var visible by remember(dismissed) { mutableStateOf(false) }
-    var error by remember { mutableStateOf<LoginError?>(null) }
+    var password by remember(session.token, dismissed) { mutableStateOf("") }
+    var visible by remember(session.token, dismissed) { mutableStateOf(false) }
+    var error by remember(session.token, dismissed) { mutableStateOf<LoginError?>(null) }
     var busy by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()

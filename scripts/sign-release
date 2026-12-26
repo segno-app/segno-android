@@ -16,9 +16,40 @@ apk=segno-android-$version.apk
 tools=$ANDROID_HOME/build-tools/$(sed -n 's/^buildTools = "\(.*\)"/\1/p' "$here/../gradle/libs.versions.toml")
 mapping=segno-android-$version-mapping.txt
 stop() { echo "sign-release: $*" >&2; exit 1; }
-# Runs a command where the mapping files are kept: a folder here, or <ssh host>:<folder>.
+# Copies the mapping file to where mapping files are kept: a local folder, or <ssh host>:<folder>.
 archive=$(git -C "$here" config segno.mappingArchive || true)
-at_archive() { if [[ $archive == *:* ]]; then ssh "${archive%%:*}" "$1"; else bash -c "$1"; fi; }
+store_mapping() {
+  local src=$1 dir=$2 file=$3 tmp
+  if [[ $archive == *:* ]]; then
+    local host=${archive%%:*} remote_base=${archive#*:}
+    local qdir qfile qtmp
+    if [[ $remote_base == '~' ]]; then
+      qdir="\"\$HOME\"/$(printf '%q' "$dir")"
+      qfile="\"\$HOME\"/$(printf '%q' "$dir/$file")"
+      qtmp="\"\$HOME\"/$(printf '%q' "$dir/.$file.tmp.$$")"
+    elif [[ $remote_base == '~/'* ]]; then
+      local tail=${remote_base#\~/}
+      qdir="\"\$HOME\"/$(printf '%q' "$tail/$dir")"
+      qfile="\"\$HOME\"/$(printf '%q' "$tail/$dir/$file")"
+      qtmp="\"\$HOME\"/$(printf '%q' "$tail/$dir/.$file.tmp.$$")"
+    else
+      qdir=$(printf '%q' "$remote_base/$dir")
+      qfile=$(printf '%q' "$remote_base/$dir/$file")
+      qtmp=$(printf '%q' "$remote_base/$dir/.$file.tmp.$$")
+    fi
+    ssh "$host" "mkdir -p -- $qdir && cat > $qtmp && mv -f -- $qtmp $qfile" <"$src"
+    ssh "$host" "cat -- $qfile" | cmp - "$src" || stop "the kept mapping file differs"
+  else
+    local base=$archive
+    [[ $base == '~' ]] && base=$HOME
+    [[ $base == '~/'* ]] && base=$HOME/${base#\~/}
+    mkdir -p -- "$base/$dir"
+    tmp="$base/$dir/.$file.tmp.$$"
+    cp -- "$src" "$tmp"
+    mv -f -- "$tmp" "$base/$dir/$file"
+    cmp -- "$base/$dir/$file" "$src" || stop "the kept mapping file differs"
+  fi
+}
 property() { SEGNO_PROPERTIES=$HOME/.segno-release.properties python3 -I "$here/../tools/common/javaprops.py" "$1"; }
 
 work=$(mktemp -d)
@@ -54,9 +85,7 @@ if [[ $1 == --dry-run ]]; then cp "$work/$apk" "$work/$apk.sha256" .; exit 0; fi
 gh release upload "$1" --repo "$repo" --clobber "$work/$apk" "$work/$apk.sha256"
 if gh release view "$1" --repo "$repo" --json assets --jq '.assets[].name' | grep -qxF "$mapping"; then
   gh release download "$1" --repo "$repo" --dir "$work" --pattern "$mapping"
-  kept=${archive#*:}/$version
-  at_archive "mkdir -p '$kept' && cat >'$kept/$mapping'" <"$work/$mapping"
-  at_archive "cat '$kept/$mapping'" | cmp - "$work/$mapping" || stop "the kept mapping file differs"
+  store_mapping "$work/$mapping" "$version" "$mapping"
   gh release delete-asset "$1" "$mapping" --repo "$repo" --yes
 fi
 gh release delete-asset "$1" "segno-android-$version-unsigned.apk" --repo "$repo" --yes

@@ -286,7 +286,7 @@ class ConnectHost(private val app: SegnoApp, private val scope: CoroutineScope) 
      */
     fun forget() {
         val key = accountKey
-        link.reset()
+        link.detach()
         commands = null
         accountKey = null
         key?.let { prefs.edit().remove(it).apply() }

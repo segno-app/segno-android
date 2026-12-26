@@ -1,6 +1,6 @@
-"""ST-1: tools/common/run_cleanup.py, the exit-path cleanup of the per-card run-device scripts.
+"""tools/common/run_cleanup.py: exit-path cleanup of device-runner scripts.
 Run: python3 -m unittest discover -s tools/common/tests"""
-import glob, os, pathlib, re, signal, subprocess, sys, textwrap, unittest
+import os, pathlib, re, signal, subprocess, sys, textwrap, unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / 'tools' / 'common'))
@@ -26,7 +26,7 @@ class RunCleanupTest(unittest.TestCase):
         self.assertEqual(1, len(failed))
 
     def test_protected_packages_are_refused(self):
-        for pkg in ('io.github.segno_app.android', 'io.github.segno_app.android.test', 'io.github.segno_app.android', 'com.other',
+        for pkg in ('io.github.segno_app.android', 'io.github.segno_app.android.test', 'com.other',
                     'io.github.segno_app.android.x.test', ''):
             with self.assertRaises(ValueError):
                 run_cleanup.cleanup(FakeTarget(), pkg)
@@ -121,6 +121,17 @@ class RunCleanupTest(unittest.TestCase):
                 if a[1].endswith('.test'): return R(1, b'Failure [DELETE_FAILED_INTERNAL_ERROR]')
                 return R(1, b'error: device offline')
         self.assertEqual(['uninstall io.github.segno_app.android.st1: rc=1'], run_cleanup.cleanup(T(), 'io.github.segno_app.android.st1'))
+
+    def test_device_scripts_with_a_role_target_use_the_guard(self):
+        scripts = sorted(
+            p for p in (REPO / 'tools').rglob('*.py')
+            if 'common' not in p.relative_to(REPO / 'tools').parts
+            and re.search(r'\bapk_guard\.device\(', p.read_text())
+        )
+        self.assertTrue(scripts, 'expected at least one role-target device script under tools/')
+        for script in scripts:
+            with self.subTest(script=str(script.relative_to(REPO))):
+                self.assertIn('run_cleanup.guard(', script.read_text())
 
 
 if __name__ == '__main__':

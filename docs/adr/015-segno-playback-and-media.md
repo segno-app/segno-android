@@ -218,7 +218,7 @@ other accounts' folders.
   §3.6). So does the car's check before a voice resume. A success is the decoded answer (`SegnoClient.health()`), not any
   `200`: a captive portal's page is not the server. `/health` has no auth, so a revoked token shows on the stream itself.
 - **A Segno `401`** on a stream, a download, a cover or the plays upload goes to `SessionRepository.segnoUnauthorized`
-  (token refused, development.md).
+  (token refused, `docs/development.md`).
 - **Car dead zone.** A connected car browser counts as attended in `SegnoApp`'s reachability `attended` combine.
   - `SegnoApp.carBrowsing` (`CarBrowsing`) is true for a sliding 5-minute window after the last library request of a
     trusted car host (`AutoLibraryCallback`); every such request renews it. Android Auto's legacy browser bridge never

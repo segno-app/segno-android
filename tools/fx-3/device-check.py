@@ -34,6 +34,8 @@ APP_APK, TEST_APK = apk_guard.verify(pkg, root / f'app/build/outputs/apk/{varian
 BENCH_APK = None if with_test else apk_guard.verify_instrumentation(
     root / 'benchmark/build/outputs/apk/benchmark/benchmark-benchmark.apk', 'io.github.segno_app.benchmark', pkg)
 TARGET = apk_guard.device(os.environ.get('SEGNO_DEVICE_TARGET') or 'primary')  # after the guard; every adb call goes through it
+import run_cleanup
+run_cleanup.guard(TARGET, pkg)  # uninstall on SIGTERM/SIGHUP and after a failing finally too
 # The phases leave settings alone and must run at the default font scale (read-only check) instead of silently resetting it.
 old_scale = adb('shell', 'settings', 'get', 'system', 'font_scale').stdout.decode().strip()
 if old_scale not in ('', 'null', '1.0', '1'):
@@ -73,6 +75,7 @@ try:
     print(text[-6000:])
     assert 'OK (' in text and 'FAILURES' not in text, 'Instrumentation failed; see evidence'
 finally:
+    run_cleanup.cleaning()
     signal.alarm(0)
     if runner is not None and runner.poll() is None:
         runner.kill()

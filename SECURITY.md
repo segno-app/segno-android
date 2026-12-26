@@ -3,7 +3,7 @@
 ## How to use Segno for Android safely
 
 - **Away from home, reach your server over a VPN** (WireGuard, Tailscale and the like) **or over HTTPS.** Segno's
-  [security page](https://github.com/segno-app/segno/blob/main/SECURITY.md) explains both.
+  [security page](https://github.com/segno-app/segno/blob/v0.42.0/SECURITY.md) explains both.
 - **An `http://` address has no encryption.** The app allows it, because many home servers have nothing else, and asks before
   it sends your password. Everyone on the same network could read the password, the sign-in and what you play, also when the app
   asks for your server from someone else's Wi-Fi later.

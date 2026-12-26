@@ -29,7 +29,7 @@ Units: dp for layout, sp for text. All layouts are specified for the 360 × 808 
 - **Now Playing is a layer, not a route:** `PlayerLayer` above the library shell, a custom `Animatable` driven by `pointerInput` drags between `Collapsed` (mini) and `Expanded`. The library page state stays alive underneath. The shell shows pages with `updateTransition`/`AnimatedContent` (`PageMotion` fade-through) and handles back with plain `BackHandler`s; only the player layer uses `PredictiveBackHandler`.
 - **Gutters:** 16 dp on library screens; 20 dp on the full-bleed screens (Album title block, Now Playing), because their type is bigger.
 - **Touch targets** are at least 48 dp. Glass icon buttons used over artwork are 48 dp with a black 36 % fill (24 % on Now Playing).
-- **Text** is in sp, and a larger font scale grows the text's own box. **Layout stability first:** long titles and names truncate with an ellipsis and never move buttons, change card heights or leave reserved empty lines. Fixed-height title areas everywhere, at any font scale.
+- **Text** is in sp, and a larger font scale grows the text's own box. **Layout stability first:** long titles and names truncate with an ellipsis and never move buttons, change card heights or leave reserved empty lines. Title areas use bounded line counts (`maxLines`), never fixed dp heights that clip scaled text.
 
 ### 2.1 Common states (apply to every screen unless the screen says otherwise)
 
