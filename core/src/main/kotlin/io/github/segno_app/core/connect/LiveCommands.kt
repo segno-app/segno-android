@@ -80,6 +80,7 @@ class LiveCommands(
         name: String? = null,
         here: Boolean = false,
         positionMs: Long? = null,
+        playInstanceId: String? = null,
     ): Outcome = if (songIds.isEmpty()) {
         Outcome.Failed(400, EMPTY_QUEUE).also { log("load without songs: not sent") }
     } else {
@@ -87,6 +88,7 @@ class LiveCommands(
             put("songIds", jsonIds(songIds))
             put("index", index)
             positionMs?.let { put("positionMs", it.coerceAtLeast(0)) }
+            playInstanceId?.takeIf { it.isNotBlank() }?.let { put("playInstanceId", it) }
             name?.let { put("name", it) }
             targetHere(here)
         }

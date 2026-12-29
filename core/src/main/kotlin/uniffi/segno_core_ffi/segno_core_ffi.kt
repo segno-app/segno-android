@@ -344,7 +344,7 @@ internal inline fun<T, reified E: Throwable> uniffiTraitInterfaceCallWithError(
         }
     }
 }
-// Initial value and increment amount for handles.
+// Initial value and increment amount for handles. 
 // These ensure that Kotlin-generated handles always have the lowest bit set
 private const val UNIFFI_HANDLEMAP_INITIAL = 1.toLong()
 private const val UNIFFI_HANDLEMAP_DELTA = 2.toLong()
@@ -354,7 +354,7 @@ private const val UNIFFI_HANDLEMAP_DELTA = 2.toLong()
 // This is used pass an opaque 64-bit handle representing a foreign object to the Rust code.
 internal class UniffiHandleMap<T: Any> {
     private val map = ConcurrentHashMap<Long, T>()
-    // Start
+    // Start 
     private val counter = java.util.concurrent.atomic.AtomicLong(UNIFFI_HANDLEMAP_INITIAL)
 
     val size: Int
@@ -693,6 +693,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_segno_core_ffi_checksum_method_machinehandle_restore_outbox(
     ): Int
+    external fun uniffi_segno_core_ffi_checksum_method_machinehandle_seed_play_progress(
+    ): Int
     external fun uniffi_segno_core_ffi_checksum_method_machinehandle_set_accent_fallback(
     ): Int
     external fun uniffi_segno_core_ffi_checksum_method_machinehandle_set_showing(
@@ -704,60 +706,62 @@ internal object IntegrityCheckingUniffiLib {
     external fun ffi_segno_core_ffi_uniffi_contract_version(
     ): Int
 
-
+        
 }
 
 internal object UniffiLib {
-
+    
     // The Cleaner for the whole library
     internal val CLEANER: UniffiCleaner by lazy {
         UniffiCleaner.create()
     }
-
+    
 
     init {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "segno_core_ffi"))
-
+        
     }
 
     internal fun ensureInitialized() = Unit
-    external fun uniffi_segno_core_ffi_fn_clone_machinehandle(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_segno_core_ffi_fn_clone_machinehandle(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
-    external fun uniffi_segno_core_ffi_fn_free_machinehandle(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_segno_core_ffi_fn_free_machinehandle(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    external fun uniffi_segno_core_ffi_fn_constructor_machinehandle_new(`deviceId`: RustBuffer.ByValue,`policy`: RustBuffer.ByValue,`bootEntropy`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_segno_core_ffi_fn_constructor_machinehandle_new(`deviceId`: RustBuffer.ByValue,`policy`: RustBuffer.ByValue,`bootEntropy`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
-    external fun uniffi_segno_core_ffi_fn_method_machinehandle_current_live_json(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_segno_core_ffi_fn_method_machinehandle_current_live_json(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_segno_core_ffi_fn_method_machinehandle_entries_json(`ptr`: Long,`queueId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_segno_core_ffi_fn_method_machinehandle_entries_json(`ptr`: Long,`queueId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_segno_core_ffi_fn_method_machinehandle_handle(`ptr`: Long,`monotonicMs`: Long,`wallMs`: Long,`event`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_segno_core_ffi_fn_method_machinehandle_handle(`ptr`: Long,`monotonicMs`: Long,`wallMs`: Long,`event`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_segno_core_ffi_fn_method_machinehandle_is_offline_local(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_segno_core_ffi_fn_method_machinehandle_is_offline_local(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
-    external fun uniffi_segno_core_ffi_fn_method_machinehandle_is_online_active(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_segno_core_ffi_fn_method_machinehandle_is_online_active(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
-    external fun uniffi_segno_core_ffi_fn_method_machinehandle_output_inhibited(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_segno_core_ffi_fn_method_machinehandle_output_inhibited(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
-    external fun uniffi_segno_core_ffi_fn_method_machinehandle_press(`ptr`: Long,`monotonicMs`: Long,`wallMs`: Long,`commandJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_segno_core_ffi_fn_method_machinehandle_press(`ptr`: Long,`monotonicMs`: Long,`wallMs`: Long,`commandJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_segno_core_ffi_fn_method_machinehandle_restore_outbox(`ptr`: Long,`playsJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_segno_core_ffi_fn_method_machinehandle_restore_outbox(`ptr`: Long,`playsJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    external fun uniffi_segno_core_ffi_fn_method_machinehandle_set_accent_fallback(`ptr`: Long,`palette`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
-    external fun uniffi_segno_core_ffi_fn_method_machinehandle_set_showing(`ptr`: Long,`showing`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
-    external fun uniffi_segno_core_ffi_fn_method_machinehandle_start(`ptr`: Long,`monotonicMs`: Long,`wallMs`: Long,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
-    external fun uniffi_segno_core_ffi_fn_func_encode_uri_segment(`value`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
-    external fun ffi_segno_core_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
-    external fun ffi_segno_core_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus,
-    ): RustBuffer.ByValue
-    external fun ffi_segno_core_ffi_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_segno_core_ffi_fn_method_machinehandle_seed_play_progress(`ptr`: Long,`playInstanceId`: RustBuffer.ByValue,`heardMs`: Long,`recorded`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    external fun ffi_segno_core_ffi_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun uniffi_segno_core_ffi_fn_method_machinehandle_set_accent_fallback(`ptr`: Long,`palette`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_segno_core_ffi_fn_method_machinehandle_set_showing(`ptr`: Long,`showing`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_segno_core_ffi_fn_method_machinehandle_start(`ptr`: Long,`monotonicMs`: Long,`wallMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_segno_core_ffi_fn_func_encode_uri_segment(`value`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun ffi_segno_core_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun ffi_segno_core_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun ffi_segno_core_ffi_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun ffi_segno_core_ffi_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun ffi_segno_core_ffi_rust_future_poll_u8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -765,7 +769,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_segno_core_ffi_rust_future_free_u8(`handle`: Long,
     ): Unit
-    external fun ffi_segno_core_ffi_rust_future_complete_u8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_segno_core_ffi_rust_future_complete_u8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
     external fun ffi_segno_core_ffi_rust_future_poll_i8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -773,7 +777,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_segno_core_ffi_rust_future_free_i8(`handle`: Long,
     ): Unit
-    external fun ffi_segno_core_ffi_rust_future_complete_i8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_segno_core_ffi_rust_future_complete_i8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     external fun ffi_segno_core_ffi_rust_future_poll_u16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -781,7 +785,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_segno_core_ffi_rust_future_free_u16(`handle`: Long,
     ): Unit
-    external fun ffi_segno_core_ffi_rust_future_complete_u16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_segno_core_ffi_rust_future_complete_u16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
     external fun ffi_segno_core_ffi_rust_future_poll_i16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -789,7 +793,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_segno_core_ffi_rust_future_free_i16(`handle`: Long,
     ): Unit
-    external fun ffi_segno_core_ffi_rust_future_complete_i16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_segno_core_ffi_rust_future_complete_i16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Short
     external fun ffi_segno_core_ffi_rust_future_poll_u32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -797,7 +801,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_segno_core_ffi_rust_future_free_u32(`handle`: Long,
     ): Unit
-    external fun ffi_segno_core_ffi_rust_future_complete_u32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_segno_core_ffi_rust_future_complete_u32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
     external fun ffi_segno_core_ffi_rust_future_poll_i32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -805,7 +809,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_segno_core_ffi_rust_future_free_i32(`handle`: Long,
     ): Unit
-    external fun ffi_segno_core_ffi_rust_future_complete_i32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_segno_core_ffi_rust_future_complete_i32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
     external fun ffi_segno_core_ffi_rust_future_poll_u64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -813,7 +817,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_segno_core_ffi_rust_future_free_u64(`handle`: Long,
     ): Unit
-    external fun ffi_segno_core_ffi_rust_future_complete_u64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_segno_core_ffi_rust_future_complete_u64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun ffi_segno_core_ffi_rust_future_poll_i64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -821,7 +825,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_segno_core_ffi_rust_future_free_i64(`handle`: Long,
     ): Unit
-    external fun ffi_segno_core_ffi_rust_future_complete_i64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_segno_core_ffi_rust_future_complete_i64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun ffi_segno_core_ffi_rust_future_poll_f32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -829,7 +833,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_segno_core_ffi_rust_future_free_f32(`handle`: Long,
     ): Unit
-    external fun ffi_segno_core_ffi_rust_future_complete_f32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_segno_core_ffi_rust_future_complete_f32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Float
     external fun ffi_segno_core_ffi_rust_future_poll_f64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -837,7 +841,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_segno_core_ffi_rust_future_free_f64(`handle`: Long,
     ): Unit
-    external fun ffi_segno_core_ffi_rust_future_complete_f64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_segno_core_ffi_rust_future_complete_f64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Double
     external fun ffi_segno_core_ffi_rust_future_poll_rust_buffer(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -845,7 +849,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_segno_core_ffi_rust_future_free_rust_buffer(`handle`: Long,
     ): Unit
-    external fun ffi_segno_core_ffi_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_segno_core_ffi_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun ffi_segno_core_ffi_rust_future_poll_void(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -853,10 +857,10 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_segno_core_ffi_rust_future_free_void(`handle`: Long,
     ): Unit
-    external fun ffi_segno_core_ffi_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
+    external fun ffi_segno_core_ffi_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
 
-
+        
 }
 
 private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
@@ -895,6 +899,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_segno_core_ffi_checksum_method_machinehandle_restore_outbox() and 0xFFFF) != 40093) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_segno_core_ffi_checksum_method_machinehandle_seed_play_progress() and 0xFFFF) != 512) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_segno_core_ffi_checksum_method_machinehandle_set_accent_fallback() and 0xFFFF) != 49121) {
@@ -984,7 +991,7 @@ inline fun <T : Disposable?, R> T.use(block: (T) -> R) =
         }
     }
 
-/**
+/** 
  * Placeholder object used to signal that we're constructing an interface with a FFI handle.
  *
  * This is the first argument for interface constructors that input a raw handle. It exists is that
@@ -995,7 +1002,7 @@ inline fun <T : Disposable?, R> T.use(block: (T) -> R) =
  * */
 object UniffiWithHandle
 
-/**
+/** 
  * Used to instantiate an interface without an actual pointer, for fakes in tests, mostly.
  *
  * @suppress
@@ -1365,29 +1372,31 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
  * Thread-safe handle wrapping `segno_core::machine::Machine`.
  */
 public interface MachineHandleInterface {
-
+    
     fun `currentLiveJson`(): kotlin.String?
-
+    
     fun `entriesJson`(`queueId`: kotlin.String): kotlin.String?
-
+    
     fun `handle`(`monotonicMs`: kotlin.ULong, `wallMs`: kotlin.ULong, `event`: FfiEvent): List<FfiEffect>
-
+    
     fun `isOfflineLocal`(): kotlin.Boolean
-
+    
     fun `isOnlineActive`(): kotlin.Boolean
-
+    
     fun `outputInhibited`(): kotlin.Boolean
-
+    
     fun `press`(`monotonicMs`: kotlin.ULong, `wallMs`: kotlin.ULong, `commandJson`: kotlin.String): List<FfiEffect>
-
+    
     fun `restoreOutbox`(`playsJson`: kotlin.String)
-
+    
+    fun `seedPlayProgress`(`playInstanceId`: kotlin.String, `heardMs`: kotlin.ULong, `recorded`: kotlin.Boolean)
+    
     fun `setAccentFallback`(`palette`: FfiPalette): List<FfiEffect>
-
+    
     fun `setShowing`(`showing`: FfiShowing): List<FfiEffect>
-
+    
     fun `start`(`monotonicMs`: kotlin.ULong, `wallMs`: kotlin.ULong): List<FfiEffect>
-
+    
     companion object
 }
 
@@ -1419,11 +1428,11 @@ open class MachineHandle: Disposable, AutoCloseable, MachineHandleInterface
         this.cleanable = null
     }
     constructor(`deviceId`: kotlin.String, `policy`: FfiPolicy, `bootEntropy`: kotlin.ByteArray) :
-        this(UniffiWithHandle,
+        this(UniffiWithHandle, 
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.uniffi_segno_core_ffi_fn_constructor_machinehandle_new(
-
-
+    
+        
         FfiConverterString.lower(`deviceId`),
         FfiConverterTypeFfiPolicy.lower(`policy`),
         FfiConverterByteArray.lower(`bootEntropy`),_status)
@@ -1506,7 +1515,7 @@ open class MachineHandle: Disposable, AutoCloseable, MachineHandleInterface
         }
     }
 
-
+    
     @Throws(FfiException::class)override fun `currentLiveJson`(): kotlin.String? {
             return FfiConverterOptionalString.lift(
     callWithHandle {
@@ -1518,31 +1527,31 @@ open class MachineHandle: Disposable, AutoCloseable, MachineHandleInterface
     }
     )
     }
+    
 
-
-
+    
     @Throws(FfiException::class)override fun `entriesJson`(`queueId`: kotlin.String): kotlin.String? {
             return FfiConverterOptionalString.lift(
     callWithHandle {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.uniffi_segno_core_ffi_fn_method_machinehandle_entries_json(
         it,
-
+        
         FfiConverterString.lower(`queueId`),_status)
 }
     }
     )
     }
+    
 
-
-
+    
     @Throws(FfiException::class)override fun `handle`(`monotonicMs`: kotlin.ULong, `wallMs`: kotlin.ULong, `event`: FfiEvent): List<FfiEffect> {
             return FfiConverterSequenceTypeFfiEffect.lift(
     callWithHandle {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.uniffi_segno_core_ffi_fn_method_machinehandle_handle(
         it,
-
+        
         FfiConverterULong.lower(`monotonicMs`),
         FfiConverterULong.lower(`wallMs`),
         FfiConverterTypeFfiEvent.lower(`event`),_status)
@@ -1550,9 +1559,9 @@ open class MachineHandle: Disposable, AutoCloseable, MachineHandleInterface
     }
     )
     }
+    
 
-
-
+    
     @Throws(FfiException::class)override fun `isOfflineLocal`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
@@ -1564,9 +1573,9 @@ open class MachineHandle: Disposable, AutoCloseable, MachineHandleInterface
     }
     )
     }
+    
 
-
-
+    
     @Throws(FfiException::class)override fun `isOnlineActive`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
@@ -1578,9 +1587,9 @@ open class MachineHandle: Disposable, AutoCloseable, MachineHandleInterface
     }
     )
     }
+    
 
-
-
+    
     @Throws(FfiException::class)override fun `outputInhibited`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
@@ -1592,16 +1601,16 @@ open class MachineHandle: Disposable, AutoCloseable, MachineHandleInterface
     }
     )
     }
+    
 
-
-
+    
     @Throws(FfiException::class)override fun `press`(`monotonicMs`: kotlin.ULong, `wallMs`: kotlin.ULong, `commandJson`: kotlin.String): List<FfiEffect> {
             return FfiConverterSequenceTypeFfiEffect.lift(
     callWithHandle {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.uniffi_segno_core_ffi_fn_method_machinehandle_press(
         it,
-
+        
         FfiConverterULong.lower(`monotonicMs`),
         FfiConverterULong.lower(`wallMs`),
         FfiConverterString.lower(`commandJson`),_status)
@@ -1609,80 +1618,96 @@ open class MachineHandle: Disposable, AutoCloseable, MachineHandleInterface
     }
     )
     }
+    
 
-
-
+    
     @Throws(FfiException::class)override fun `restoreOutbox`(`playsJson`: kotlin.String)
-        =
+        = 
     callWithHandle {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.uniffi_segno_core_ffi_fn_method_machinehandle_restore_outbox(
         it,
-
+        
         FfiConverterString.lower(`playsJson`),_status)
 }
     }
+    
+    
 
+    
+    @Throws(FfiException::class)override fun `seedPlayProgress`(`playInstanceId`: kotlin.String, `heardMs`: kotlin.ULong, `recorded`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_segno_core_ffi_fn_method_machinehandle_seed_play_progress(
+        it,
+        
+        FfiConverterString.lower(`playInstanceId`),
+        FfiConverterULong.lower(`heardMs`),
+        FfiConverterBoolean.lower(`recorded`),_status)
+}
+    }
+    
+    
 
-
-
+    
     @Throws(FfiException::class)override fun `setAccentFallback`(`palette`: FfiPalette): List<FfiEffect> {
             return FfiConverterSequenceTypeFfiEffect.lift(
     callWithHandle {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.uniffi_segno_core_ffi_fn_method_machinehandle_set_accent_fallback(
         it,
-
+        
         FfiConverterTypeFfiPalette.lower(`palette`),_status)
 }
     }
     )
     }
+    
 
-
-
+    
     @Throws(FfiException::class)override fun `setShowing`(`showing`: FfiShowing): List<FfiEffect> {
             return FfiConverterSequenceTypeFfiEffect.lift(
     callWithHandle {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.uniffi_segno_core_ffi_fn_method_machinehandle_set_showing(
         it,
-
+        
         FfiConverterTypeFfiShowing.lower(`showing`),_status)
 }
     }
     )
     }
+    
 
-
-
+    
     @Throws(FfiException::class)override fun `start`(`monotonicMs`: kotlin.ULong, `wallMs`: kotlin.ULong): List<FfiEffect> {
             return FfiConverterSequenceTypeFfiEffect.lift(
     callWithHandle {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.uniffi_segno_core_ffi_fn_method_machinehandle_start(
         it,
-
+        
         FfiConverterULong.lower(`monotonicMs`),
         FfiConverterULong.lower(`wallMs`),_status)
 }
     }
     )
     }
+    
+
+    
+
+    
 
 
-
-
-
-
-
-
-
+    
+    
     /**
      * @suppress
      */
     companion object
-
+    
 }
 
 
@@ -1713,15 +1738,15 @@ public object FfiConverterTypeMachineHandle: FfiConverter<MachineHandle, Long> {
 
 data class FfiCoverRef (
     var `id`: kotlin.String
-    ,
+    , 
     var `etag`: kotlin.String
-
+    
 ){
+    
 
+    
 
-
-
-
+    
     companion object
 }
 
@@ -1751,15 +1776,15 @@ public object FfiConverterTypeFfiCoverRef: FfiConverterRustBuffer<FfiCoverRef> {
 
 data class FfiPalette (
     var `accent`: FfiRgb
-    ,
+    , 
     var `backdrop`: FfiRgb
-
+    
 ){
+    
 
+    
 
-
-
-
+    
     companion object
 }
 
@@ -1789,17 +1814,17 @@ public object FfiConverterTypeFfiPalette: FfiConverterRustBuffer<FfiPalette> {
 
 data class FfiRgb (
     var `r`: kotlin.UByte
-    ,
+    , 
     var `g`: kotlin.UByte
-    ,
+    , 
     var `b`: kotlin.UByte
-
+    
 ){
+    
 
+    
 
-
-
-
+    
     companion object
 }
 
@@ -1832,15 +1857,15 @@ public object FfiConverterTypeFfiRgb: FfiConverterRustBuffer<FfiRgb> {
 
 data class FfiWindowColour (
     var `palette`: FfiPalette
-    ,
+    , 
     var `cover`: FfiCoverRef?
-
+    
 ){
+    
 
+    
 
-
-
-
+    
     companion object
 }
 
@@ -1869,42 +1894,42 @@ public object FfiConverterTypeFfiWindowColour: FfiConverterRustBuffer<FfiWindowC
 
 
 sealed class FfiApiError {
-
+    
     object Unauthorized : FfiApiError()
-
-
+    
+    
     object NotActive : FfiApiError()
-
-
+    
+    
     object NotFound : FfiApiError()
-
-
+    
+    
     data class BadRequest(
         val `message`: kotlin.String) : FfiApiError()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     data class Conflict(
         val `message`: kotlin.String) : FfiApiError()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     object Network : FfiApiError()
+    
+    
 
+    
 
-
-
-
-
-
+    
+    
 
 
     companion object
@@ -2011,138 +2036,138 @@ public object FfiConverterTypeFfiApiError : FfiConverterRustBuffer<FfiApiError>{
  * Side effects emitted by `MachineHandle` for the host adapter to execute.
  */
 sealed class FfiEffect {
-
+    
     object OpenWs : FfiEffect()
-
-
+    
+    
     data class CloseWs(
         val `code`: kotlin.UShort) : FfiEffect()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     object FetchLive : FfiEffect()
-
-
+    
+    
     data class FetchQueue(
-        val `queueId`: kotlin.String,
+        val `queueId`: kotlin.String, 
         val `itemsVersion`: kotlin.ULong) : FfiEffect()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     /**
      * Pre-serialized JSON body for `POST /api/v1/live/command`.
      */
     data class SendCommand(
         val `bodyJson`: kotlin.String) : FfiEffect()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     /**
      * Pre-serialized JSON body for `PATCH /api/v1/live/playback`.
      */
     data class SendPlayback(
         val `bodyJson`: kotlin.String) : FfiEffect()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     /**
      * Pre-serialized JSON body `{"plays":[...]}` for `POST /api/v1/plays` (at most 1,000 plays).
      */
     data class UploadPlays(
-        val `uploadId`: kotlin.ULong,
-        val `bodyJson`: kotlin.String,
+        val `uploadId`: kotlin.ULong, 
+        val `bodyJson`: kotlin.String, 
         val `playCount`: kotlin.UInt) : FfiEffect()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     /**
      * Pre-serialized JSON array of pending `CompletedPlay` entries to persist durably per user.
      */
     data class PersistOutbox(
         val `playsJson`: kotlin.String) : FfiEffect()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     data class FetchColours(
         val `cover`: uniffi.segno_core_ffi.FfiCoverRef) : FfiEffect()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     data class Engine(
         val `command`: uniffi.segno_core_ffi.FfiEngineCommand) : FfiEffect()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     /**
      * Authoritative `Live` snapshot serialized as JSON for UI state updates.
      */
     data class LiveChanged(
         val `liveJson`: kotlin.String) : FfiEffect()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     data class AccentChanged(
         val `colour`: uniffi.segno_core_ffi.FfiWindowColour) : FfiEffect()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     data class WakeAt(
         val `monotonicMs`: kotlin.ULong) : FfiEffect()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     object SignedOut : FfiEffect()
+    
+    
 
+    
 
-
-
-
-
-
+    
+    
 
 
     companion object
@@ -2379,36 +2404,36 @@ public object FfiConverterTypeFfiEffect : FfiConverterRustBuffer<FfiEffect>{
 
 
 sealed class FfiEngineCommand {
-
+    
     data class PlayNow(
-        val `entryId`: kotlin.String,
-        val `songId`: kotlin.String,
-        val `index`: kotlin.ULong,
+        val `entryId`: kotlin.String, 
+        val `songId`: kotlin.String, 
+        val `index`: kotlin.ULong, 
         val `positionMs`: kotlin.ULong) : FfiEngineCommand()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     data class Seek(
         val `positionMs`: kotlin.ULong) : FfiEngineCommand()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     object Stop : FfiEngineCommand()
+    
+    
 
+    
 
-
-
-
-
-
+    
+    
 
 
     companion object
@@ -2490,50 +2515,50 @@ public object FfiConverterTypeFfiEngineCommand : FfiConverterRustBuffer<FfiEngin
 
 
 sealed class FfiException: kotlin.Exception() {
-
+    
     class InvalidJson(
-
+        
         val `detail`: kotlin.String
         ) : FfiException() {
         override val message
             get() = "detail=${ `detail` }"
     }
-
+    
     class InvalidEntropy(
         ) : FfiException() {
         override val message
             get() = ""
     }
-
+    
     class MissingPayload(
         ) : FfiException() {
         override val message
             get() = ""
     }
-
+    
     class Serialization(
-
+        
         val `detail`: kotlin.String
         ) : FfiException() {
         override val message
             get() = "detail=${ `detail` }"
     }
-
+    
     class Poisoned(
         ) : FfiException() {
         override val message
             get() = ""
     }
+    
 
-
-
+    
 
 
     companion object ErrorHandler : UniffiRustCallStatusErrorHandler<FfiException> {
         override fun lift(error_buf: RustBuffer.ByValue): FfiException = FfiConverterTypeFfiError.lift(error_buf)
     }
 
-
+    
 }
 
 /**
@@ -2541,7 +2566,7 @@ sealed class FfiException: kotlin.Exception() {
  */
 public object FfiConverterTypeFfiError : FfiConverterRustBuffer<FfiException> {
     override fun read(buf: ByteBuffer): FfiException {
-
+        
 
         return when(buf.getInt()) {
             1 -> FfiException.InvalidJson(
@@ -2619,144 +2644,144 @@ public object FfiConverterTypeFfiError : FfiConverterRustBuffer<FfiException> {
  * Host events delivered to `MachineHandle::handle`.
  */
 sealed class FfiEvent {
-
+    
     data class Foreground(
         val `visible`: kotlin.Boolean) : FfiEvent()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     object WsConnected : FfiEvent()
-
-
+    
+    
     data class WsDisconnected(
         val `explicitQuit`: kotlin.Boolean) : FfiEvent()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     /**
      * Raw WebSocket text frame JSON from `GET /api/v1/events`.
      */
     data class WsFrame(
         val `envelopeJson`: kotlin.String) : FfiEvent()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     object NetworkUp : FfiEvent()
-
-
+    
+    
     object Slept : FfiEvent()
-
-
+    
+    
     object PauseHere : FfiEvent()
-
-
+    
+    
     object SignOut : FfiEvent()
-
-
+    
+    
     object Time : FfiEvent()
-
-
+    
+    
     data class LiveFetched(
-        val `liveJson`: kotlin.String?,
+        val `liveJson`: kotlin.String?, 
         val `error`: uniffi.segno_core_ffi.FfiApiError?) : FfiEvent()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     data class QueueFetched(
-        val `queueId`: kotlin.String,
-        val `queueJson`: kotlin.String?,
+        val `queueId`: kotlin.String, 
+        val `queueJson`: kotlin.String?, 
         val `error`: uniffi.segno_core_ffi.FfiApiError?) : FfiEvent()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     data class CommandAnswered(
-        val `responseJson`: kotlin.String?,
+        val `responseJson`: kotlin.String?, 
         val `error`: uniffi.segno_core_ffi.FfiApiError?) : FfiEvent()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     data class PlaybackAnswered(
-        val `ackJson`: kotlin.String?,
+        val `ackJson`: kotlin.String?, 
         val `error`: uniffi.segno_core_ffi.FfiApiError?) : FfiEvent()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     data class PlaysUploaded(
-        val `uploadId`: kotlin.ULong,
-        val `acceptedIds`: List<kotlin.String>?,
+        val `uploadId`: kotlin.ULong, 
+        val `acceptedIds`: List<kotlin.String>?, 
         val `error`: uniffi.segno_core_ffi.FfiApiError?) : FfiEvent()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     data class EnginePosition(
         val `positionMs`: kotlin.ULong) : FfiEvent()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     object EngineTrackEnded : FfiEvent()
-
-
+    
+    
     data class CoverChanged(
         val `cover`: uniffi.segno_core_ffi.FfiCoverRef) : FfiEvent()
-
+        
     {
-
+        
 
         companion object
     }
-
+    
     data class ColoursFetched(
-        val `cover`: uniffi.segno_core_ffi.FfiCoverRef,
-        val `palette`: uniffi.segno_core_ffi.FfiPalette?,
+        val `cover`: uniffi.segno_core_ffi.FfiCoverRef, 
+        val `palette`: uniffi.segno_core_ffi.FfiPalette?, 
         val `ok`: kotlin.Boolean) : FfiEvent()
-
+        
     {
-
+        
 
         companion object
     }
+    
 
+    
 
-
-
-
-
+    
+    
 
 
     companion object
@@ -3055,32 +3080,32 @@ public object FfiConverterTypeFfiEvent : FfiConverterRustBuffer<FfiEvent>{
 
 
 sealed class FfiPolicy {
-
+    
     object Desktop : FfiPolicy()
-
-
+    
+    
     object Mobile : FfiPolicy()
-
-
+    
+    
     object Remote : FfiPolicy()
-
-
+    
+    
     data class Custom(
-        val `canPlay`: kotlin.Boolean,
-        val `offlineFallback`: kotlin.Boolean,
+        val `canPlay`: kotlin.Boolean, 
+        val `offlineFallback`: kotlin.Boolean, 
         val `alwaysKeepWs`: kotlin.Boolean) : FfiPolicy()
-
+        
     {
-
+        
 
         companion object
     }
+    
 
+    
 
-
-
-
-
+    
+    
 
 
     companion object
@@ -3164,28 +3189,28 @@ public object FfiConverterTypeFfiPolicy : FfiConverterRustBuffer<FfiPolicy>{
 
 
 sealed class FfiShowing {
-
+    
     object Playing : FfiShowing()
-
-
+    
+    
     object Loading : FfiShowing()
-
-
+    
+    
     data class Own(
-        val `cover`: uniffi.segno_core_ffi.FfiCoverRef?,
+        val `cover`: uniffi.segno_core_ffi.FfiCoverRef?, 
         val `palette`: uniffi.segno_core_ffi.FfiPalette?) : FfiShowing()
-
+        
     {
-
+        
 
         companion object
     }
+    
 
+    
 
-
-
-
-
+    
+    
 
 
     companion object
@@ -3473,12 +3498,12 @@ public object FfiConverterSequenceTypeFfiEffect: FfiConverterRustBuffer<List<Ffi
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_segno_core_ffi_fn_func_encode_uri_segment(
-
-
+    
+        
         FfiConverterString.lower(`value`),_status)
 }
     )
     }
-
+    
 
 

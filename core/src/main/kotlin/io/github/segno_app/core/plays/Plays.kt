@@ -298,10 +298,17 @@ class PlaysCoordinator(
      * Segno Connect §2.13: a play Segno could not see (offline mode, or the holder's writes were not getting through),
      * counted by [PlayTracker]; written to the outbox and uploaded on reconnect. Live plays are Segno's own.
      */
-    fun onPlay(songId: String, playedMs: Long, startedAt: Long, endedAt: Long, queueId: String?) {
+    fun onPlay(
+        songId: String,
+        playedMs: Long,
+        startedAt: Long,
+        endedAt: Long,
+        queueId: String?,
+        playId: String = java.util.UUID.randomUUID().toString(),
+    ) {
         val current = session.get() ?: return
         val id = songId.trim().ifEmpty { return }
-        val play = PendingPlay(java.util.UUID.randomUUID().toString(), current.key, id, endedAt, playedMs.coerceAtLeast(0), queueId, startedAt)
+        val play = PendingPlay(playId, current.key, id, endedAt, playedMs.coerceAtLeast(0), queueId, startedAt)
         pendingWrites = PlaysPolicy.prune(pendingWrites + play, play.clientPlayedAt)
         persistWake.trySend(Unit)
     }

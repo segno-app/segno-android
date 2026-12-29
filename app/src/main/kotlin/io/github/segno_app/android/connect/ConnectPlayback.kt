@@ -34,10 +34,12 @@ class ConnectPlayback(
     private var player: SegnoPlayer? = null
     private val resolved = ViewerSongs<io.github.segno_app.core.model.Song, MediaItem>()
     private val insertUndos = InsertUndos()
-    private val localAdvance = io.github.segno_app.core.playback.AdvanceTracker(controller.state.value)
-    private var lastLocalSong: Pair<String, Long>? = null
-    private var lastLocalFinished = false
+    private val coldPlay = ColdPlayTracker(controller.state.value)
     @Volatile private var coldOfflineLocal = false
+
+    private fun recordColdPlay(play: ColdPlayTracker.RecordedPlay) {
+        app.plays.coordinator.onPlay(play.songId, play.playedMs, play.startedAt, play.endedAt, null, playId = play.playInstanceId)
+    }
 
     fun attach(player: SegnoPlayer) {
         this.player = player
@@ -49,26 +51,35 @@ class ConnectPlayback(
             player.refreshLive()
         }
 
-        // Track cold offline-started local playback (when segno-core is Idle) so natural song completions
-        // are recorded to PlaysHost and reconnecting yields or hands over cleanly.
+        // Track cold offline-started local playback (when segno-core is Idle) using the same 60 s or natural-end
+        // rule as segno-core, preserving attempt identity when handing over on reconnect.
         scope.launch {
             controller.state.collect { st ->
-                val prevSong = lastLocalSong
-                val advanced = localAdvance.observe(st)
-                val justFinished = st.status == "Finished" && !lastLocalFinished
-                lastLocalFinished = st.status == "Finished"
-                lastLocalSong = st.currentEntry?.let { it.songId to it.durationMs }
                 if (!holding() && !offlineLocal()) {
                     if (st.isPlaying) {
                         coldOfflineLocal = true
                     }
-                    if ((advanced || justFinished) && prevSong != null) {
-                        val now = System.currentTimeMillis()
-                        val dur = prevSong.second.coerceAtLeast(0L)
-                        app.plays.coordinator.onPlay(prevSong.first, dur, now - dur, now, null)
-                    }
+                    coldPlay.observe(st, controller.positionMs, SystemClock.elapsedRealtime(), System.currentTimeMillis())
+                        ?.let(::recordColdPlay)
                 } else {
                     coldOfflineLocal = false
+                    coldPlay.reset(st)
+                }
+            }
+        }
+
+        // Periodic 1 s position sampler while playing locally offline (both cold-offline and segno-core OfflineLocal)
+        // so 60 s play qualification fires promptly without waiting for a manual command or track end.
+        scope.launch {
+            while (isActive) {
+                delay(1_000L)
+                if (!controller.isPlaying) continue
+                val pos = controller.positionMs.coerceAtLeast(0L)
+                if (offlineLocal()) {
+                    host.machine?.reportPosition(pos)
+                } else if (!holding() && coldOfflineLocal) {
+                    coldPlay.sample(controller.state.value, pos, SystemClock.elapsedRealtime(), System.currentTimeMillis())
+                        ?.let(::recordColdPlay)
                 }
             }
         }
@@ -93,10 +104,28 @@ class ConnectPlayback(
                             val pos = controller.positionMs.coerceAtLeast(0L)
                             val c = host.commands
                             if (songIds.isNotEmpty() && c != null) {
+                                val (maybePlay, handover) = coldPlay.prepareHandover(
+                                    controller.state.value,
+                                    pos,
+                                    SystemClock.elapsedRealtime(),
+                                    System.currentTimeMillis(),
+                                )
+                                maybePlay?.let(::recordColdPlay)
+                                handover?.let { host.machine?.seedPlayProgress(it.playInstanceId, it.heardMs, it.recorded) }
                                 log("cold offline: handing over local queue (${songIds.size} songs) at $idx @ ${pos}ms")
                                 host.machine?.markColdHandover(songIds, idx)
                                 scope.launch {
-                                    serial.withLock { bounded { c.loadSongs(songIds, idx, here = true, positionMs = pos) } }
+                                    serial.withLock {
+                                        bounded {
+                                            c.loadSongs(
+                                                songIds,
+                                                idx,
+                                                here = true,
+                                                positionMs = pos,
+                                                playInstanceId = handover?.playInstanceId,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

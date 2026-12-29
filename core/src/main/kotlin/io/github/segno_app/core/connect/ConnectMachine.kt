@@ -210,6 +210,12 @@ class ConnectMachine(
         pendingColdAdopt = songIds to index
     }
 
+    /** Seeds `segno-core` with listening progress from a cold-offline attempt handed over with the same `playInstanceId`. */
+    fun seedPlayProgress(playInstanceId: String, heardMs: Long, recorded: Boolean) {
+        if (closed || playInstanceId.isBlank()) return
+        runCatching { handle.seedPlayProgress(playInstanceId, heardMs.coerceAtLeast(0L).toULong(), recorded) }
+    }
+
     /** Awaits installation of [queueId] into the attached player after [afterSeq] within [timeoutMs]. */
     suspend fun awaitInstalled(queueId: String, afterSeq: Long, timeoutMs: Long = 5_000L): Boolean {
         val current = installedQueueFlow.value
