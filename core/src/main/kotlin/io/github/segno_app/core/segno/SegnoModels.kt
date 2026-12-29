@@ -40,7 +40,7 @@ class LoginResponse(val token: String, val user: SegnoUser, val device: SegnoDev
 
 /** §3.6 `GET /health`. */
 @Serializable
-data class Health(val status: String, val serverTime: String? = null)
+data class Health(val status: String, val serverTime: String? = null, val apiVersions: List<Int> = emptyList())
 
 /**
  * §3.6 `GET /server`: the members the app reads (and the required `name`); every other field is ignored, nested blocks optional, and every field inside a

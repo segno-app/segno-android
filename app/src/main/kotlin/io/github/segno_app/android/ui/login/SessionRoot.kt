@@ -76,8 +76,44 @@ fun SessionRoot(repository: SessionRepository,
         }
         // Sign-in surfaces always use the fixed login cyan (LG-1, DS-2).
         if (current is SessionState.NeedsLogin) io.github.segno_app.android.ui.theme.LoginTheme { ReloginSheet(repository, current.session, dismissed) { dismissed = it } }
+        else if (current is SessionState.IncompatibleVersion) io.github.segno_app.android.ui.theme.LoginTheme { IncompatibleVersionScreen(repository, current.session, current.message) }
         // LG-5: while the saved sign-in is read (cold start) only the background shows, so no login page flashes before Home.
         else if (shellSession == null && current !is SessionState.Restoring) io.github.segno_app.android.ui.theme.LoginTheme { LoginScreen(repository) }
+    }
+}
+
+@Composable
+private fun IncompatibleVersionScreen(repository: SessionRepository, session: Session, message: String) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 28.dp).testTag("incompatibleVersionScreen"),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Can't connect to ${hostOf(session.serverUrl)}", style = MaterialTheme.typography.headlineSmall, color = Text1)
+        Spacer(Modifier.height(12.dp))
+        Text(message, style = MaterialTheme.typography.bodyMedium, color = Text2, modifier = Modifier.testTag("incompatibleVersionMessage"))
+        Spacer(Modifier.height(24.dp))
+        Button(
+            onClick = {
+                if (busy) return@Button
+                busy = true
+                scope.launch { try { repository.reverify() } finally { busy = false } }
+            },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().testTag("incompatibleVersionRetry"),
+        ) { Text("Try again") }
+        Spacer(Modifier.height(8.dp))
+        TextButton(
+            onClick = {
+                if (busy) return@TextButton
+                busy = true
+                scope.launch { try { repository.signOut() } finally { busy = false } }
+            },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().testTag("incompatibleVersionSignOut"),
+        ) { Text("Sign out") }
     }
 }
 

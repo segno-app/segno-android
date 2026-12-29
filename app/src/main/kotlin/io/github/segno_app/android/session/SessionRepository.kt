@@ -65,6 +65,8 @@ sealed interface SessionState {
     class Connected(val session: Session, val verified: Boolean) : SessionState
     /** The token was refused (§2.1): the shell of the stored account with the re-login sheet (§12.2); playback stops. */
     class NeedsLogin(val session: Session) : SessionState
+    /** The server's advertised `apiVersions` do not fit this app (Connect v2 requires API version 2); playback stops. */
+    class IncompatibleVersion(val session: Session, val message: String) : SessionState
 }
 
 /**
@@ -93,6 +95,7 @@ internal object LoginMessages {
     const val WRONG_PASSWORD = "Username or password is wrong."
     const val SERVER_ERROR = "Couldn't sign in. Check the server and try again."
     const val TOO_OLD = "This Segno is too old for this app. Update Segno and try again."
+    const val APP_TOO_OLD = "This app is too old for this Segno. Update the app and try again."
     const val DEVICE_OF_ANOTHER_ACCOUNT =
         "Segno has this phone under another account. Remove the phone on Segno's Devices page, then try again."
 
@@ -252,10 +255,14 @@ class SessionRepository internal constructor(
      */
     suspend fun reverify() {
         val (session, attempt, saved) = mutex.withLock {
-            val current = state.value as? SessionState.Connected ?: return
             val (attempt, saved) = unverifiedRestore ?: return
-            if (current.verified || generation != attempt) return
-            Triple(current.session, attempt, saved)
+            if (generation != attempt) return
+            val session = when (val current = state.value) {
+                is SessionState.Connected -> if (current.verified) return else current.session
+                is SessionState.IncompatibleVersion -> current.session
+                else -> return
+            }
+            Triple(session, attempt, saved)
         }
         verify(session, attempt, saved)
     }
@@ -283,6 +290,10 @@ class SessionRepository internal constructor(
                     return
                 }
                 session.server = info
+                versionMismatchMessage(info.apiVersions)?.let { mismatch ->
+                    publish(SessionState.IncompatibleVersion(session, mismatch))
+                    return
+                }
                 // The answer's features replace the saved ones (a failed write only keeps the old hint).
                 val media = io.github.segno_app.core.segno.MediaFeatures.of(info)
                 if (media != saved.media) withContext(NonCancellable) {
@@ -339,6 +350,11 @@ class SessionRepository internal constructor(
         try {
             val typedUrl = io.github.segno_app.core.net.ServerUrl.normalizeServerURL(server) // usable, checked above
             val anonymous = SegnoClient(typedUrl, null, httpClient())
+            // Check unauthenticated GET /health apiVersions BEFORE sending credentials or minting a token.
+            val healthVersions = runCatching { anonymous.health() }.getOrNull()?.apiVersions
+            healthVersions?.let(::versionMismatchMessage)?.let { mismatch ->
+                return failed(attempt, previous, LoginError(LoginField.Server, mismatch))
+            }
             val request = DeviceRequest(typedUrl, username.trim(), readStored())
             val identity = withContext(kotlinx.coroutines.Dispatchers.IO) { device(request) }
             val answer = anonymous.login(username.trim(), password, identity)
@@ -348,6 +364,10 @@ class SessionRepository internal constructor(
             val serverUrl = anonymous.upgradedServerUrl?.let(::credentialFreeServerUrl) ?: typedUrl
             val client = SegnoClient(serverUrl, answer.token, httpClient())
             val info = client.server()
+            versionMismatchMessage(info.apiVersions)?.let { mismatch ->
+                withContext(NonCancellable) { runCatching { withTimeoutOrNull(LOGOUT_MS) { client.logout() } } }
+                return failed(attempt, previous, LoginError(LoginField.Server, mismatch))
+            }
             val deviceId = answer.device.id.takeIf { it.isNotBlank() }
                 ?: return failed(attempt, previous, LoginError(LoginField.Server, LoginMessages.TOO_OLD))
             val signIn = StoredSignIn(serverUrl, answer.token, info.id, answer.user.id, answer.user.name,
@@ -409,7 +429,9 @@ class SessionRepository internal constructor(
             // Not cancellable (a cancelled caller must still sign out); the hook bounds its own time.
             withContext(NonCancellable) { try { beforeSignOut() } catch (_: Exception) { /* never stops the sign-out */ } }
         }
-        val session = (current as? SessionState.Connected)?.session ?: (current as? SessionState.NeedsLogin)?.session
+        val session = (current as? SessionState.Connected)?.session
+            ?: (current as? SessionState.NeedsLogin)?.session
+            ?: (current as? SessionState.IncompatibleVersion)?.session
         ++generation
         withContext(NonCancellable) {
             if (session != null) {
@@ -437,5 +459,16 @@ class SessionRepository internal constructor(
     private companion object {
         /** The logout is best effort: an unreachable server never holds the sign-out longer than this. */
         const val LOGOUT_MS = 5_000L
+
+        fun versionMismatchMessage(apiVersions: List<Int>): String? {
+            if (apiVersions.isEmpty()) return null
+            val positive = apiVersions.filter { it >= 0 }.map { it.toUInt() }
+            if (positive.isEmpty()) return null
+            return when (uniffi.segno_core_ffi.checkApiVersions(positive)) {
+                uniffi.segno_core_ffi.FfiVersionCheck.FIT -> null
+                uniffi.segno_core_ffi.FfiVersionCheck.APP_TOO_OLD -> LoginMessages.APP_TOO_OLD
+                uniffi.segno_core_ffi.FfiVersionCheck.SERVER_TOO_OLD -> LoginMessages.TOO_OLD
+            }
+        }
     }
 }

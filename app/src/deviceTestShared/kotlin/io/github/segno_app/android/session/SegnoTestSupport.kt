@@ -50,9 +50,9 @@ internal class FakeSegnoHttp {
                 json(request, """{ "token": "synthetic-token-${issued.incrementAndGet()}", "user": { "id": "u_1", "name": "$username" },
                     "device": { "id": "${DEVICE.id}", "name": "$DEVICE_NAME" }, "server": { "id": "$serverId", "name": "Synthetic" } }""")
             }
-            path.endsWith("/api/v1/health") -> json(request, """{ "status": "ok" }""")
+            path.endsWith("/api/v1/health") -> json(request, """{ "status": "ok", "apiVersions": [2] }""")
             unauthorized -> problem(request, 401, "unauthorized")
-            path.endsWith("/api/v1/server") -> { onServer(); json(request, """{ "id": "$serverId", "name": "Synthetic", "apiVersions": [1], $serverMedia }""") }
+            path.endsWith("/api/v1/server") -> { onServer(); json(request, """{ "id": "$serverId", "name": "Synthetic", "apiVersions": [2], $serverMedia }""") }
             // §3.2: the calling device.
             path.endsWith("/api/v1/me") -> json(request, """{ "id": "u_1", "name": "synthetic", "isAdmin": false, "libraries": [],
                 "device": { "id": "${DEVICE.id}", "name": "$DEVICE_NAME" } }""")

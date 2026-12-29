@@ -406,7 +406,9 @@ class PlaybackService : MediaLibraryService() {
                     // The coordinator is closed first so that clearing the player cannot queue a save.
                     closeSync(ended = last)
                     resetLocally(controller)
-                } else if (state is io.github.segno_app.android.session.SessionState.NeedsLogin) player.stop()
+                } else if (state is io.github.segno_app.android.session.SessionState.NeedsLogin ||
+                    state is io.github.segno_app.android.session.SessionState.IncompatibleVersion
+                ) player.stop()
                 val change = sessionChange(last, state) ?: return@collect
                 closeSync(ended = change.ended)
                 if (change.reset) resetLocally(controller)

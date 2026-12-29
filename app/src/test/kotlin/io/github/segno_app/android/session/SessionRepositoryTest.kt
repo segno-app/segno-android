@@ -59,6 +59,8 @@ class SessionRepositoryTest {
         @Volatile var logoutStatus = 204
         /** SG-3a: the `features` and blocks `/server` answers (default: no media features, as before 3a). */
         @Volatile var serverMedia = """"features": { "queues": 1, "leases": 1, "autodj": 4 }"""
+        @Volatile var healthApiVersions: List<Int>? = listOf(2)
+        @Volatile var serverApiVersions: List<Int> = listOf(2)
         /** When set, `/auth/login` waits for it (a sign-in held open). */
         @Volatile var holdLogin: CountDownLatch? = null
         val loginReached = CountDownLatch(1)
@@ -77,7 +79,10 @@ class SessionRepositoryTest {
                         """"errors":[{"field":"device.id","reason":"already used by another account"}]}""")
                 return if (badLogin) problem(401, "unauthorized") else json(loginJson(userId))
             }
-            if (path.endsWith("/api/v1/health")) return json("""{ "status": "ok", "serverTime": "2026-11-08T10:15:30.123Z" }""")
+            if (path.endsWith("/api/v1/health")) {
+                val vers = healthApiVersions?.joinToString(",", prefix = """, "apiVersions": [""", postfix = "]").orEmpty()
+                return json("""{ "status": "ok", "serverTime": "2026-11-08T10:15:30.123Z"$vers }""")
+            }
             if (unauthorized || request.getHeader("Authorization") != "Bearer $token") return problem(401, "unauthorized")
             return when {
                 path.endsWith("/api/v1/server") -> json(serverJson(currentServerId))
@@ -105,7 +110,7 @@ class SessionRepositoryTest {
           "server": { "id": "$serverId", "name": "Living room" } }
     """.trimIndent()
     private fun serverJson(id: String) = """{ "id": "$id", "name": "Living room", "software": { "name": "segno", "version": "0.1.0" },
-        "apiVersions": [1], ${segno.serverMedia}, "unknownBlock": { "x": 1 } }"""
+        "apiVersions": [${segno.serverApiVersions.joinToString(",")}], ${segno.serverMedia}, "unknownBlock": { "x": 1 } }"""
 
     private class Store(var saved: StoredSignIn? = null) : SignInStorage {
         var writes = 0
@@ -475,5 +480,54 @@ class SessionRepositoryTest {
         assertEquals(mapOf("queues" to 1, "downloads" to 1), store.saved!!.media!!.features)
         assertEquals(emptyList<String>(), store.saved!!.media!!.transcodeFormats)
         assertEquals("the sign-in itself is kept", token, store.saved!!.token)
+    }
+
+    @Test(timeout = 10_000) fun loginRejectsServerTooOldBeforeSendingCredentials() = runBlocking {
+        segno.healthApiVersions = listOf(1)
+        segno.serverApiVersions = listOf(1)
+        val store = Store()
+        val repository = repository(store)
+        val error = repository.login(serverUrl, "alice", password)
+        assertEquals(LoginError(LoginField.Server, LoginMessages.TOO_OLD), error)
+        assertFalse("incompatible v1 server must never receive credentials", segno.paths().contains("/auth/login"))
+        assertNull(store.saved)
+    }
+
+    @Test(timeout = 10_000) fun loginRejectsAppTooOldBeforeSendingCredentials() = runBlocking {
+        segno.healthApiVersions = listOf(3)
+        segno.serverApiVersions = listOf(3)
+        val store = Store()
+        val repository = repository(store)
+        val error = repository.login(serverUrl, "alice", password)
+        assertEquals(LoginError(LoginField.Server, LoginMessages.APP_TOO_OLD), error)
+        assertFalse("incompatible v3 server must never receive credentials", segno.paths().contains("/auth/login"))
+        assertNull(store.saved)
+    }
+
+    @Test(timeout = 10_000) fun loginRejectsIncompatibleServerInfoAndRevokesToken() = runBlocking {
+        segno.healthApiVersions = null
+        segno.serverApiVersions = listOf(1)
+        val store = Store()
+        val repository = repository(store)
+        val error = repository.login(serverUrl, "alice", password)
+        assertEquals(LoginError(LoginField.Server, LoginMessages.TOO_OLD), error)
+        assertTrue("token minted before /server check is revoked", segno.paths().contains("/auth/logout"))
+        assertNull(store.saved)
+    }
+
+    @Test(timeout = 10_000) fun restoreSurfacesIncompatibleVersionAndRecoversOnReverify() = runBlocking {
+        segno.serverApiVersions = listOf(1)
+        val repository = repository(Store(stored()))
+        repository.restore()
+        val bad = repository.state.value as? SessionState.IncompatibleVersion
+        assertNotNull("restore on v1 server must surface IncompatibleVersion", bad)
+        assertEquals(LoginMessages.TOO_OLD, bad!!.message)
+
+        // Once server upgrades to v2, reverify() brings the session back online.
+        segno.serverApiVersions = listOf(2)
+        repository.reverify()
+        val connected = repository.state.value as? SessionState.Connected
+        assertNotNull("reverify should recover after server upgrade", connected)
+        assertTrue(connected!!.verified)
     }
 }

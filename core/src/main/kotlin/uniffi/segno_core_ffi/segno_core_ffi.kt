@@ -675,6 +675,8 @@ internal object IntegrityCheckingUniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_segno_core_ffi_checksum_func_check_api_versions(
+    ): Int
     external fun uniffi_segno_core_ffi_checksum_func_encode_uri_segment(
     ): Int
     external fun uniffi_segno_core_ffi_checksum_method_machinehandle_current_live_json(
@@ -752,6 +754,8 @@ internal object UniffiLib {
     external fun uniffi_segno_core_ffi_fn_method_machinehandle_set_showing(`ptr`: Long,`showing`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_segno_core_ffi_fn_method_machinehandle_start(`ptr`: Long,`monotonicMs`: Long,`wallMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_segno_core_ffi_fn_func_check_api_versions(`versions`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_segno_core_ffi_fn_func_encode_uri_segment(`value`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -874,6 +878,9 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if ((lib.uniffi_segno_core_ffi_checksum_func_check_api_versions() and 0xFFFF) != 4803) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_segno_core_ffi_checksum_func_encode_uri_segment() and 0xFFFF) != 23437) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -3280,6 +3287,41 @@ public object FfiConverterTypeFfiShowing : FfiConverterRustBuffer<FfiShowing>{
 
 
 
+enum class FfiVersionCheck {
+    
+    FIT,
+    APP_TOO_OLD,
+    SERVER_TOO_OLD;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiVersionCheck: FfiConverterRustBuffer<FfiVersionCheck> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiVersionCheck.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiVersionCheck) = 4UL
+
+    override fun write(value: FfiVersionCheck, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
 /**
  * @suppress
  */
@@ -3443,6 +3485,34 @@ public object FfiConverterOptionalSequenceString: FfiConverterRustBuffer<List<ko
 /**
  * @suppress
  */
+public object FfiConverterSequenceUInt: FfiConverterRustBuffer<List<kotlin.UInt>> {
+    override fun read(buf: ByteBuffer): List<kotlin.UInt> {
+        val len = buf.getInt()
+        return List<kotlin.UInt>(len) {
+            FfiConverterUInt.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.UInt>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterUInt.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.UInt>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterUInt.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
     override fun read(buf: ByteBuffer): List<kotlin.String> {
         val len = buf.getInt()
@@ -3492,6 +3562,20 @@ public object FfiConverterSequenceTypeFfiEffect: FfiConverterRustBuffer<List<Ffi
         }
     }
 }
+        /**
+         * Checks a server's advertised `apiVersions` list against `segno-core`'s API version (2).
+         */ fun `checkApiVersions`(`versions`: List<kotlin.UInt>): FfiVersionCheck {
+            return FfiConverterTypeFfiVersionCheck.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_segno_core_ffi_fn_func_check_api_versions(
+    
+        
+        FfiConverterSequenceUInt.lower(`versions`),_status)
+}
+    )
+    }
+    
+
         /**
          * Percent-encodes one API path segment so server-supplied IDs cannot traverse paths or inject queries.
          */ fun `encodeUriSegment`(`value`: kotlin.String): kotlin.String {
