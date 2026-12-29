@@ -229,8 +229,7 @@ class ConnectPlayback(
                 val i = serverIndex(action.index) ?: return
                 val id = songIdAt(action.index)
                 val entryId = entryIdAt(i)
-                val pausedHere = liveQueue != null && liveQueue.state != LiveState.PLAYING
-                { c.jump(i, id, action.positionMs, entryId = entryId, here = here || pausedHere) }
+                suspend { c.jump(i, id, action.positionMs, entryId = entryId, here = here) }
             }
             is LiveAction.Load -> {
                 insertUndos.clear()
