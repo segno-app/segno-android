@@ -1,7 +1,5 @@
 package io.github.segno_app.core.connect
 
-import io.github.segno_app.core.queues.DeviceRef
-import io.github.segno_app.core.queues.Lease
 import io.github.segno_app.core.queues.SegnoQueue
 import io.github.segno_app.core.segno.SegnoClient
 import io.github.segno_app.core.segno.jsonIds
@@ -9,168 +7,198 @@ import io.github.segno_app.core.segno.str
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 
-/** The two Connect calls [LiveCommands] makes; [SegnoClient] implements them (tests use a fake). */
+/** Connect v2 HTTP transport implemented by [SegnoClient] (tests supply a fake). */
 interface ConnectTransport {
     suspend fun get(vararg segments: String): SegnoClient.ConnectAnswer
-    /** [once]: never sent again by itself, because a second arrival would add or skip again. */
-    suspend fun post(body: JsonObject, vararg segments: String, once: Boolean = false): SegnoClient.ConnectAnswer
+    suspend fun post(bodyJson: String, vararg segments: String, once: Boolean = false): SegnoClient.ConnectAnswer
+    suspend fun patch(bodyJson: String, vararg segments: String): SegnoClient.ConnectAnswer
+    suspend fun queueWithSongs(queueId: String): Pair<SegnoClient.ConnectAnswer, io.github.segno_app.core.queues.QueueWithSongs?>
+    suspend fun plays(bodyJson: String): SegnoClient.ConnectAnswer
 }
 
 fun SegnoClient.connectTransport(): ConnectTransport = object : ConnectTransport {
     override suspend fun get(vararg segments: String) = connectGet(*segments)
-    override suspend fun post(body: JsonObject, vararg segments: String, once: Boolean) = connectPost(body, *segments, once = once)
+    override suspend fun post(bodyJson: String, vararg segments: String, once: Boolean) = connectPostRaw(bodyJson, *segments, once = once)
+    override suspend fun patch(bodyJson: String, vararg segments: String) = connectPatchRaw(bodyJson, *segments)
+    override suspend fun queueWithSongs(queueId: String) = connectQueueWithSongs(queueId)
+    override suspend fun plays(bodyJson: String) = connectPlays(bodyJson)
 }
 
 /**
- * Segno Connect §2.5–§2.7, §2.15: every control this device sends, and its answer as one [Outcome]. No client lease
- * call, no item write, no queue create: Segno decides where things play and grants leases in the answers. Each call
- * is logged with its outcome (lesson: log every write from day one).
+ * Connect v2 command builder and dispatcher.
+ *
+ * Every control, transfer, and queue edit goes through unified `POST /api/v1/live/command`.
+ * When [dispatch] is wired to [ConnectMachine.press], every command passes through `segno-core`
+ * (serializing HTTP mutations, applying mobile offline fallback, and updating live state).
  */
 class LiveCommands(
     private val transport: ConnectTransport,
     private val log: (String) -> Unit = {},
-    private val newId: () -> String = { java.util.UUID.randomUUID().toString() },
+    private val dispatch: (suspend (label: String, bodyJson: String, once: Boolean) -> Outcome)? = null,
 ) {
-    // ---- §2.3 ----
-
-    /** `GET /live`; null without an answer. */
+    /** `GET /api/v1/live`; null without a 200 answer. */
     suspend fun live(): LiveSnapshot? = try {
-        transport.get("live").takeIf { it.status == 200 }?.let { json.decodeFromString(LiveSnapshot.serializer(), it.body) }
+        transport.get("live").takeIf { it.status == 200 }?.let {
+            val snap = json.decodeFromString(LiveSnapshot.serializer(), it.body)
+            snap.copy(queue = snap.queue?.hydrate())
+        }
     } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
 
-    // ---- §2.5 commands ----
+    // ---- Playback controls ----
 
-    /** [here]: an explicit "play on this device" (`target: "here"`, the car). */
-    suspend fun play(here: Boolean = false) = command(PLAY) { here(here) }
+    suspend fun play(here: Boolean = false) = command("play") { targetHere(here) }
     suspend fun pause() = command("pause")
     suspend fun next() = command("next")
     suspend fun previous() = command("previous")
     suspend fun seek(positionMs: Long) = command("seek") { put("positionMs", positionMs.coerceAtLeast(0)) }
-    suspend fun jump(index: Int, songId: String?, positionMs: Long? = null) = command("jump") {
-        put("index", index); songId?.let { put("songId", it) }; positionMs?.let { put("positionMs", it) } }
+
+    suspend fun jump(
+        index: Int,
+        songId: String?,
+        positionMs: Long? = null,
+        entryId: String? = null,
+        here: Boolean = false,
+    ) = command("jump") {
+        entryId?.let { put("entryId", it) }
+        put("index", index)
+        songId?.let { put("songId", it) }
+        positionMs?.let { put("positionMs", it.coerceAtLeast(0)) }
+        targetHere(here)
+    }
+
+    // ---- Loading / switching / queues ----
 
     suspend fun loadAlbum(albumId: String, index: Int = 0, here: Boolean = false) =
-        command(LOAD) { put("albumId", albumId); put("index", index); here(here) }
-    suspend fun loadPlaylist(playlistId: String, index: Int = 0, here: Boolean = false) =
-        command(LOAD) { put("playlistId", playlistId); put("index", index); here(here) }
-    /** No songs: not sent (Segno answers `400 empty_queue`); the same refusal without a [Outcome.commandId]. */
-    suspend fun loadSongs(songIds: List<String>, index: Int = 0, name: String? = null, here: Boolean = false, positionMs: Long? = null): Outcome =
-        if (songIds.isEmpty()) Outcome.Failed(null, 400, EMPTY_QUEUE).also { log("load without songs: not sent") } else command(LOAD) { put("songIds", jsonIds(songIds)); put("index", index); positionMs?.let { put("positionMs", it.coerceAtLeast(0)) }
-            name?.let { put("name", it) }; here(here) }
-    /** §2.15 the artist menu: [order] `discography` | `newest` | `best`. */
-    suspend fun loadArtist(artistId: String, order: String, here: Boolean = false) =
-        command(LOAD) { put("artistId", artistId); put("order", order); here(here) }
-    suspend fun loadStation(stationId: String, here: Boolean = false) = command(LOAD) { put("stationId", stationId); here(here) }
+        command("load") { put("albumId", albumId); put("index", index); targetHere(here) }
 
-    /** Clear / New queue: an empty live queue (no Undo; `switch` back is the undo). */
-    suspend fun newQueue(name: String? = null) = command("new") { name?.let { put("name", it) } }
-    suspend fun switch(queueId: String, index: Int? = null, positionMs: Long? = null, here: Boolean = false) = command("switch") {
-        put("queueId", queueId); index?.let { put("index", it) }; positionMs?.let { put("positionMs", it) }; here(here) }
+    suspend fun loadPlaylist(playlistId: String, index: Int = 0, here: Boolean = false) =
+        command("load") { put("playlistId", playlistId); put("index", index); targetHere(here) }
+
+    suspend fun loadSongs(
+        songIds: List<String>,
+        index: Int = 0,
+        name: String? = null,
+        here: Boolean = false,
+        positionMs: Long? = null,
+    ): Outcome = if (songIds.isEmpty()) {
+        Outcome.Failed(400, EMPTY_QUEUE).also { log("load without songs: not sent") }
+    } else {
+        command("load") {
+            put("songIds", jsonIds(songIds))
+            put("index", index)
+            positionMs?.let { put("positionMs", it.coerceAtLeast(0)) }
+            name?.let { put("name", it) }
+            targetHere(here)
+        }
+    }
+
+    suspend fun loadArtist(artistId: String, order: String, shuffle: Boolean = false, here: Boolean = false) =
+        command("load") {
+            put("artistId", artistId)
+            put("order", order)
+            if (shuffle) put("shuffle", true)
+            targetHere(here)
+        }
+
+    suspend fun loadStation(stationId: String, here: Boolean = false) =
+        command("load") { put("stationId", stationId); targetHere(here) }
+
+    suspend fun newQueue(name: String? = null) =
+        command("new_queue") { name?.let { put("name", it) } }
+
+    suspend fun switch(queueId: String, index: Int? = null, positionMs: Long? = null, here: Boolean = false) =
+        command("switch") {
+            put("queueId", queueId)
+            index?.let { put("index", it) }
+            positionMs?.let { put("positionMs", it.coerceAtLeast(0)) }
+            targetHere(here)
+        }
 
     suspend fun skipAlbum() = command("skipAlbum")
     suspend fun dislike(albumId: String? = null) = command("dislike") { albumId?.let { put("albumId", it) } }
-    suspend fun shuffle(on: Boolean) = command("shuffle") { put("on", on) }
-    /** [mode] `off` | `all` | `one`. */
-    suspend fun repeat(mode: String) = command("repeat") { put("mode", mode) }
+    suspend fun shuffle(on: Boolean) = command("set_shuffle") { put("enabled", on) }
+    suspend fun repeat(mode: String) = command("set_repeat") { put("mode", mode) }
+    suspend fun transfer(toDeviceId: String) = command("transfer") { put("toDeviceId", toDeviceId) }
 
-    // ---- §2.6 edits (with the index guards) ----
+    // ---- Unified Connect v2 queue edits (`POST /api/v1/live/command`) ----
 
-    suspend fun append(songIds: List<String>) = edit("append") { put("songIds", jsonIds(songIds)) }
-    suspend fun playNext(songIds: List<String>) = edit("playNext") { put("songIds", jsonIds(songIds)) }
-    suspend fun insert(songIds: List<String>, at: Int) = edit("insert") { put("songIds", jsonIds(songIds)); put("at", at) }
-    /** [indices] in the list before the edit, [songIds] the songs at them (guard: `409 index_mismatch` with `current`). */
-    suspend fun remove(indices: List<Int>, songIds: List<String>) = edit("remove") {
-        put("indices", JsonArray(indices.map(::JsonPrimitive))); put("songIds", jsonIds(songIds)) }
-    suspend fun move(from: Int, at: Int, songId: String) = edit("move") { put("from", from); put("at", at); put("songId", songId) }
-    /**
-     * §7.9.6 group move (BP-CONN-24): the items at [indices] (the list before the edit) move as one block, in list order,
-     * the first ending up at [at]; one change, so a refusal moves nothing. [songIds]: the songs at them (the guard).
-     */
-    suspend fun moveGroup(indices: List<Int>, at: Int, songIds: List<String>) = edit("move") {
-        put("indices", JsonArray(indices.map(::JsonPrimitive))); put("at", at); put("songIds", jsonIds(songIds)) }
+    suspend fun append(songIds: List<String>) =
+        command("edit_insert") { put("at", "end"); put("songIds", jsonIds(songIds)) }
 
-    // ---- §2.7, §2.15 ----
+    suspend fun playNext(songIds: List<String>) =
+        command("edit_insert") { put("at", "next"); put("songIds", jsonIds(songIds)) }
 
-    /** The output menu: [toDeviceId] this device = Play here (`play_here`), another online one = `sent`. */
-    suspend fun transfer(toDeviceId: String) = call("live", "transfer", label = "transfer") { put("toDeviceId", toDeviceId) }
+    suspend fun insertAfter(songIds: List<String>, afterEntryId: String?) =
+        command("edit_insert") {
+            if (afterEntryId != null) put("afterEntryId", afterEntryId) else put("at", "start")
+            put("songIds", jsonIds(songIds))
+        }
 
-    /** `POST /live/save-as-playlist {name}`: the new playlist's id, or null. */
+    suspend fun removeEntries(entryIds: List<String>) =
+        command("edit_remove") { put("entryIds", jsonIds(entryIds)) }
+
+    suspend fun moveEntries(entryIds: List<String>, toIndex: Int, baseItemsVersion: Long? = null) =
+        command("edit_move") {
+            put("entryIds", jsonIds(entryIds))
+            put("toIndex", toIndex)
+            baseItemsVersion?.let { put("baseItemsVersion", it) }
+        }
+
+    /** `POST /api/v1/live/save-as-playlist {name}`: the new playlist's id, or null. */
     suspend fun saveAsPlaylist(name: String): String? = try {
-        val answer = transport.post(buildJsonObject { put("name", name) }, "live", "save-as-playlist", once = true)
+        val body = buildJsonObject { put("name", name) }.toString()
+        val answer = transport.post(body, "live", "save-as-playlist", once = true)
         log("save-as-playlist -> ${answer.status}")
         if (answer.status in 200..299) json.parseToJsonElement(answer.body).jsonObject["id"]?.jsonPrimitive?.contentOrNull else null
     } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
 
-    // ---- mapping ----
-
-    private suspend fun command(action: String, fields: JsonObjectBuilder.() -> Unit = {}) =
-        call("live", "command", label = action) { put("action", action); fields() }
-
-    private suspend fun edit(op: String, fields: JsonObjectBuilder.() -> Unit) =
-        call("live", "edit", label = "edit $op") { put("op", op); fields() }
-
-    /**
-     * The last [RECENT] commands and edits this device sent (their labels, oldest first): device tests check them (main20).
-     * Never empty again once one was sent: T2 reads it as "a command went out here".
-     */
+    /** Recent sent command labels (for diagnostics/tests). */
     val recent: List<String> get() = synchronized(sent) { sent.toList() }
     private val sent = ArrayDeque<String>()
 
-    private suspend fun call(vararg segments: String, label: String, fields: JsonObjectBuilder.() -> Unit): Outcome {
-        synchronized(sent) { sent.addLast(label); if (sent.size > RECENT) sent.removeFirst() }
-        val commandId = newId()
-        val body = buildJsonObject { fields(); put("commandId", commandId) }
-        val outcome = try { map(commandId, transport.post(body, *segments, once = label in ONCE)) }
-            catch (e: CancellationException) { throw e } catch (_: Exception) { Outcome.Failed(commandId, 0, null) }
-        log("$label ${commandId.take(8)} -> ${describe(outcome)}")
+    private suspend fun command(action: String, fields: JsonObjectBuilder.() -> Unit = {}): Outcome {
+        synchronized(sent) { sent.addLast(action); if (sent.size > RECENT) sent.removeFirst() }
+        val bodyJson = buildJsonObject { put("action", action); fields() }.toString()
+        val once = action in ONCE
+        val outcome = if (dispatch != null) {
+            dispatch.invoke(action, bodyJson, once)
+        } else {
+            try {
+                map(transport.post(bodyJson, "live", "command", once = once))
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { Outcome.Failed(0, null) }
+        }
+        log("$action -> ${describe(outcome)}")
         return outcome
     }
 
     private fun describe(o: Outcome): String = when (o) {
-        is Outcome.Sent -> "sent"
-        is Outcome.PlayHere -> "play_here queue=${o.queue.id}"
-        is Outcome.Applied -> "applied"
-        is Outcome.Failed -> "failed ${o.status} ${o.code ?: ""}${if (o.current != null) " (current v${o.current.version})" else ""}"
+        is Outcome.Applied -> "applied${o.queue?.let { " queue=${it.id}" } ?: ""}"
+        is Outcome.Failed -> "failed ${o.status} ${o.code ?: ""}".trim()
     }
 
-    private fun JsonObjectBuilder.here(here: Boolean) { if (here) put("target", "here") }
+    private fun JsonObjectBuilder.targetHere(here: Boolean) {
+        if (here) put("targetHere", true)
+    }
 
     companion object {
         private const val RECENT = 32
-        /**
-         * The calls (by label) whose second arrival adds or skips again. The others end in the same place or are refused by
-         * their index guard, and a lost `play` or `load` answer starts the offline fallback: the HTTP client may resend them.
-         */
-        private val ONCE = setOf("next", "previous", "new", "skipAlbum", "edit append", "edit playNext", "edit insert")
-        private const val PLAY = "play"
-        private const val LOAD = "load"
+        private val ONCE = setOf("next", "previous", "new_queue", "skipAlbum", "edit_insert")
         const val EMPTY_QUEUE = "empty_queue"
         internal val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; explicitNulls = false; isLenient = true }
 
-        /** One answer as an [Outcome] (§2.5): `202`/`200` by its `outcome`, any other status as a refusal. */
-        fun map(commandId: String, answer: SegnoClient.ConnectAnswer): Outcome {
+        /** Maps a Connect v2 `POST /api/v1/live/command` HTTP answer to an [Outcome]. */
+        fun map(answer: SegnoClient.ConnectAnswer): Outcome {
             val obj = try { json.parseToJsonElement(answer.body) as? JsonObject } catch (_: Exception) { null }
             if (answer.status in 200..299) {
-                val queue = obj?.get("queue")?.let(::queueOf)
-                val target = (obj?.get("target") as? JsonObject)?.let { DeviceRef(it.str("deviceId"), it.str("deviceName")) }
-                return when (obj?.str("outcome")) {
-                    "play_here" -> {
-                        val lease = (obj["lease"] as? JsonObject)?.let { decode(Lease.serializer(), it) }
-                        if (lease?.leaseId != null && queue != null) Outcome.PlayHere(commandId, lease, queue)
-                        else Outcome.Failed(commandId, answer.status, "bad_answer")
-                    }
-                    "sent" -> Outcome.Sent(commandId, target, queue)
-                    "applied" -> Outcome.Applied(commandId, queue)
-                    // An answer without `outcome` (save-as-playlist, an edit nobody needs to act on): nothing to do.
-                    else -> Outcome.Applied(commandId, queue)
-                }
+                val liveObj = (obj?.get("live") as? JsonObject) ?: obj?.takeIf { it.containsKey("liveRevision") }
+                val live = liveObj?.let { decode(LiveSnapshot.serializer(), it) }
+                    ?.let { snap -> snap.copy(queue = snap.queue?.hydrate()) }
+                val queue = live?.queue ?: (obj?.get("queue") as? JsonObject)?.let { decode(SegnoQueue.serializer(), it)?.hydrate() }
+                return Outcome.Applied(live, queue)
             }
-            // `current` is a full Queue unless `currentKind` says otherwise (a resume point's conflict, §2.4).
-            val current = obj?.takeIf { it.str("currentKind").let { k -> k == null || k == "queue" } }?.get("current")?.let(::queueOf)
-            return Outcome.Failed(commandId, answer.status, obj?.str("code"), current)
+            return Outcome.Failed(answer.status, obj?.str("code"))
         }
 
-        private fun queueOf(e: JsonElement): SegnoQueue? = (e as? JsonObject)?.let { decode(SegnoQueue.serializer(), it) }
         private fun <T> decode(strategy: kotlinx.serialization.DeserializationStrategy<T>, e: JsonObject): T? =
             try { json.decodeFromJsonElement(strategy, e) } catch (_: Exception) { null }
     }

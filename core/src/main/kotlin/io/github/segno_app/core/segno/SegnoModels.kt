@@ -50,6 +50,8 @@ data class Health(val status: String, val serverTime: String? = null)
 data class ServerInfo(
     val id: String,
     val name: String,
+    /** Supported API versions (Connect v2 servers advertise `2`). */
+    val apiVersions: List<Int> = emptyList(),
     /** Feature name → version (§3.6). Only features listed here may be used. */
     val features: Map<String, Int> = emptyMap(),
     val transcode: TranscodeInfo? = null,

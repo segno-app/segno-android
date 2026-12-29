@@ -487,12 +487,12 @@ internal class FakeSegnoApi(
         return json(answer).setResponseCode(201)
     }
 
-    /** `PATCH`/`PUT`/`DELETE` with `If-Match` (§5.3). Under [lock]. */
+    /** `PATCH`/`PUT`/`DELETE` (Connect v2 last-write-wins; optional `If-Match` still honoured if sent). Under [lock]. */
     private fun conditional(id: String, request: RecordedRequest, fields: kotlinx.serialization.json.JsonObject?, device: String): MockResponse {
         val p = playlist(id) ?: return problem(404, "not_found")
-        val match = request.getHeader("If-Match") ?: return problem(428, "precondition_required")
+        val match = request.getHeader("If-Match")
         if (hooks.foreignChange()) changed(p, OTHER_DEVICE)
-        if (match != "\"${p.version}\"") return problem(409, "version_conflict", playlistJson(p, songs = true))
+        if (match != null && match != "\"${p.version}\"") return problem(409, "version_conflict", playlistJson(p, songs = true))
         when (request.method) {
             "PATCH" -> {
                 fields?.get("name")?.jsonPrimitive?.content?.let { p.name = it; hooks.renamed(id, it) }

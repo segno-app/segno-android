@@ -1,19 +1,19 @@
 package io.github.segno_app.android.connect
 
-import io.github.segno_app.core.connect.HolderExecutor
-import io.github.segno_app.core.connect.HolderSession
-import io.github.segno_app.core.connect.QueueCommand
+import io.github.segno_app.core.connect.ConnectMachine
+import io.github.segno_app.core.connect.ConnectTransport
+import io.github.segno_app.core.connect.LiveStore
 import io.github.segno_app.core.model.Song
 import io.github.segno_app.core.playback.FakeAudioEngine
 import io.github.segno_app.core.playback.PlaybackController
 import io.github.segno_app.core.playback.QueueEntry
 import io.github.segno_app.core.playback.TrackSource
-import io.github.segno_app.core.queues.Lease
 import io.github.segno_app.core.queues.QueueWithSongs
+import io.github.segno_app.core.queues.SegnoPlaybackRef
 import io.github.segno_app.core.queues.SegnoQueue
-import io.github.segno_app.core.testing.ScriptedHolderTransport
+import io.github.segno_app.core.queues.SegnoQueueEntry
+import io.github.segno_app.core.segno.SegnoClient
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -22,52 +22,80 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * wide-layouts §2: Continue under Connect. Segno answers the `load` with `play_here` and the queue at the saved point;
- * `ConnectPlayback.outcome` then calls [HolderSession.start] with that queue (`known`), which installs it in the real
- * [EngineHolderPlayer] and engine. (`ConnectPlayback` itself needs the Android service, so the chain starts at the session.)
+ * Continue under Connect v2: server activates this phone at a saved resume point (`live.updated` with
+ * `activePlayer == d_phone`), and `ConnectMachine` installs the queue in [EngineHolderPlayer] at that exact point.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ContinueHolderStartTest {
-    private val lease = Lease(leaseId = "ls_1", deviceId = "d_phone", renewMs = 30_000)
     private val items = listOf("so_0", "so_1", "so_2", "so_3")
 
-    private fun queue(at: Int, positionMs: Long, missing: Set<String> = emptySet()) = QueueWithSongs(
-        SegnoQueue("q_1", items = items, albumIds = items.map { "al" }, currentIndex = at, version = 5, positionMsAt = positionMs, state = "paused"),
-        items.filterNot { it in missing }.associateWith { Song(it, "Song $it") })
+    private fun entries() = items.mapIndexed { i, id -> SegnoQueueEntry("e_$i", id, "al", 301_000) }
 
-    private class Rig(scope: TestScope, read: () -> QueueWithSongs) {
-        val engine = FakeAudioEngine()
-        val player = EngineHolderPlayer(PlaybackController(engine), scope.backgroundScope) {
-            QueueEntry(it.id, durationMs = 301_000, source = TrackSource.CachedFile("/cache/${it.id}")) }
-        val session = HolderSession(scope.backgroundScope, player, ScriptedHolderTransport { read() })
-        val started get() = engine.loadCalls.last()
+    private fun queue(at: Int, positionMs: Long, missing: Set<String> = emptySet()) = QueueWithSongs(
+        SegnoQueue(
+            id = "q_1",
+            itemsVersion = 5,
+            entries = entries(),
+            playback = SegnoPlaybackRef("e_$at", items[at], at, positionMs, "pi_1"),
+            positionMsAt = positionMs,
+            state = "playing",
+            version = 5,
+        ).hydrate(),
+        items.filterNot { it in missing }.associateWith { Song(it, "Song $it") },
+    )
+
+    private fun entriesJson() = items.mapIndexed { i, id -> """{"entryId":"e_$i","songId":"$id","albumId":"al","durationMs":301000}""" }.joinToString(",")
+
+    private fun liveEnvelope(at: Int, positionMs: Long): String {
+        val entriesJson = entriesJson()
+        return """{"id":"10","type":"live.updated","serverTime":"2026-12-22T04:00:00.100Z","data":{"liveRevision":10,"serverTime":"2026-12-22T04:00:00.100Z","live":{
+            "liveRevision":10,"serverTime":"2026-12-22T04:00:00.100Z",
+            "queue":{"id":"q_1","itemsVersion":5,"entries":[$entriesJson],
+                "playback":{"entryId":"e_$at","songId":"${items[at]}","index":$at,"positionMs":$positionMs,"playInstanceId":"pi_1"},
+                "positionMsAt":$positionMs,"state":"playing","version":5},
+            "activePlayer":{"deviceId":"d_phone","deviceName":"Phone","expiresAt":"2026-12-22T04:01:10.000Z","activationKind":"play"},
+            "devices":[]}}}"""
     }
 
-    @Test fun aPlayHereLoadInstallsAtTheSavedPoint() = runTest {
-        val answer = queue(2, 69_000)
-        val rig = Rig(this) { answer }; runCurrent()
-        assertTrue(rig.session.start("q_1", lease, known = answer.queue)); runCurrent()
+    private inner class Rig(scope: TestScope, read: () -> QueueWithSongs) {
+        val engine = FakeAudioEngine()
+        val player = EngineHolderPlayer(PlaybackController(engine), scope.backgroundScope) {
+            QueueEntry(it.id, durationMs = 301_000, source = TrackSource.CachedFile("/cache/${it.id}"))
+        }
+        val transport = object : ConnectTransport {
+            override suspend fun get(vararg segments: String) = SegnoClient.ConnectAnswer(200, """{"liveRevision":1,"serverTime":"2026-12-22T04:00:00.000Z","queue":null,"activePlayer":null,"devices":[]}""", null)
+            override suspend fun post(bodyJson: String, vararg segments: String, once: Boolean) = SegnoClient.ConnectAnswer(200, """{"liveRevision":11}""", null)
+            override suspend fun patch(bodyJson: String, vararg segments: String) = SegnoClient.ConnectAnswer(200, """{"liveRevision":11,"itemsVersion":5,"serverTime":"2026-12-22T04:00:05.000Z","expiresAt":"2026-12-22T04:01:15.000Z"}""", null)
+            override suspend fun queueWithSongs(queueId: String) = SegnoClient.ConnectAnswer(200, """{"id":"q_1","itemsVersion":5,"entries":[${entriesJson()}],"state":"playing","version":5}""", null) to read()
+            override suspend fun plays(bodyJson: String) = SegnoClient.ConnectAnswer(200, """{"accepted":[],"rejected":[]}""", null)
+        }
+        val machine = ConnectMachine("d_phone", scope.backgroundScope, transport, LiveStore(), monotonicMs = { 10_000L }, wallMs = { 1_766_376_000_000L })
+        val started get() = engine.loadCalls.last()
+        init {
+            machine.attachPlayer(player)
+            machine.start()
+            machine.wsConnected()
+        }
+    }
+
+    @Test fun activeLiveInstallsAtTheSavedPoint() = runTest {
+        val rig = Rig(this) { queue(2, 69_000) }
+        runCurrent()
+        rig.machine.wsFrame(liveEnvelope(2, 69_000))
+        runCurrent()
+        assertTrue(rig.machine.isOnlineActive())
         assertEquals("/cache/so_2", (rig.started.current.source as TrackSource.CachedFile).path)
         assertEquals(69_000L, rig.started.startPositionMs)
+        rig.machine.close()
     }
 
     @Test fun aMissingResumeSongStartsTheNextOneAtZero() = runTest {
-        val answer = queue(2, 69_000, missing = setOf("so_2"))
-        val rig = Rig(this) { answer }; runCurrent()
-        assertTrue(rig.session.start("q_1", lease, known = answer.queue)); runCurrent()
+        val rig = Rig(this) { queue(2, 69_000, missing = setOf("so_2")) }
+        runCurrent()
+        rig.machine.wsFrame(liveEnvelope(2, 69_000))
+        runCurrent()
         assertEquals("/cache/so_3", (rig.started.current.source as TrackSource.CachedFile).path)
         assertEquals(0L, rig.started.startPositionMs)
-    }
-
-    /** A Continue sent from another device reaches this phone as a routed `load` (or `switch`) carrying the point. */
-    @Test fun aRoutedLoadOrSwitchStartsAtItsPosition() = runTest {
-        for (action in listOf(QueueCommand.LOAD, QueueCommand.SWITCH)) {
-            val rig = Rig(this) { queue(0, 0) }; runCurrent()
-            val executor = HolderExecutor(rig.session, rig.player)
-            backgroundScope.launch { executor.handle(QueueCommand("c_$action", "q_1", action, 6, index = 2, positionMs = 69_000, lease = lease), null) }
-            runCurrent()
-            assertEquals(action, "/cache/so_2", (rig.started.current.source as TrackSource.CachedFile).path)
-            assertEquals(action, 69_000L, rig.started.startPositionMs)
-        }
+        rig.machine.close()
     }
 }

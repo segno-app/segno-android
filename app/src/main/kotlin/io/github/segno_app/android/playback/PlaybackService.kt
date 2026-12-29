@@ -76,10 +76,9 @@ class PlaybackService : MediaLibraryService() {
     private val app get() = application as io.github.segno_app.android.SegnoApp
     /** [ended]: the session that ended (sign-out, a swap); the lease it held is released (Connect §2.4: release only at the end, on quit and on sign-out). */
     private fun closeSync(ended: io.github.segno_app.android.session.Session? = null) {
-        // Through the ended session's own client (the state may already carry the next one's), and the holder
-        // stops at once, so the next session starts with nothing held.
-        ended?.let { e -> connect?.session?.detach(io.github.segno_app.core.connect.holderTransport { e.segno })?.let { release -> app.scope.launch { release() } } }
-        // The ended session's adds are not undone in the next one.
+        if (ended != null && connect?.holding() == true) {
+            app.scope.launch { withTimeoutOrNull(5_000) { connect?.releaseForExit() } }
+        }
         connect?.forgetUndos()
         sync?.close(); sync = null
     }
@@ -100,9 +99,9 @@ class PlaybackService : MediaLibraryService() {
     // Returns the lease's release, if one went out.
     private fun saveOnExit(releasesLease: Boolean = true): kotlinx.coroutines.Job? {
         sync?.terminationSave()?.let { save -> app.scope.launch { withTimeoutOrNull(5_000) { save() } } }
-        // Connect §2.4: the exit path releases the holder's lease (after the local copy is captured).
-        return if (releasesLease) connect?.session?.takeIf { it.holding }?.let { s -> app.scope.launch { withTimeoutOrNull(5_000) { s.release() } } }
-        else null
+        return if (releasesLease && connect?.holding() == true) {
+            app.scope.launch { withTimeoutOrNull(5_000) { connect?.releaseForExit() } }
+        } else null
     }
 
     /** A transient focus loss will resume on gain ([AudioFocusPolicy]). */
@@ -127,24 +126,12 @@ class PlaybackService : MediaLibraryService() {
     override fun onUpdateNotificationAsync(session: MediaSession, startInForegroundRequired: Boolean): ListenableFuture<Void> {
         // Connect: another device's playback is only shown here: no notification, no lock-screen player.
         if (connect?.viewer() != null) {
-            // §2.12: right after a finished release the foreground stays for the routed station start (ConnectHost).
-            if (app.connect.endGraceLeftMs() > 0) { dropAfterEndGrace(); @Suppress("UNCHECKED_CAST") return Futures.immediateVoidFuture() as ListenableFuture<Void> }
             dropMediaNotification()
             @Suppress("UNCHECKED_CAST") return Futures.immediateVoidFuture() as ListenableFuture<Void>
         }
         val asleep = deepSleep?.asleep?.value == true
         return super.onUpdateNotificationAsync(session,
             BackgroundWorkPolicy.runsInForeground(startInForegroundRequired, asleep, session.player.playWhenReady))
-    }
-
-    /** The end-of-queue grace (§2.12): drop the notification only if this phone still just views once it is over. */
-    private var endGraceDrop: kotlinx.coroutines.Job? = null
-    private fun dropAfterEndGrace() {
-        if (endGraceDrop?.isActive == true) return
-        endGraceDrop = scope.launch {
-            while (app.connect.endGraceLeftMs() > 0) kotlinx.coroutines.delay(app.connect.endGraceLeftMs())
-            if (connect?.viewer() != null) dropMediaNotification()
-        }
     }
 
     /** Out of the foreground and the media notification gone (a cancel alone cannot remove a foreground one). */
@@ -268,7 +255,7 @@ class PlaybackService : MediaLibraryService() {
         // The queue paused here ends first (a bound UI keeps the service): it would keep the socket open (ADR-017).
         scope.launch {
             combine(deepSleep.asleep, uiVisible) { asleep, visible -> asleep && !visible }
-                .distinctUntilChanged().collect { if (it) { connect?.session?.windowOver(); app.connect.idle() } }
+                .distinctUntilChanged().collect { if (it) app.connect.idle() }
         }
         val probe = ConnectionProbe(controller,
             session = { app.sessions.connected?.let { session ->
@@ -383,7 +370,7 @@ class PlaybackService : MediaLibraryService() {
         // through Media3's own update.
         scope.launch {
             combine(app.connect.store.state, app.reachability.state) { _, _ -> live.viewer() != null }
-                .distinctUntilChanged().collect { if (it) { if (app.connect.endGraceLeftMs() > 0) dropAfterEndGrace() else dropMediaNotification() } }
+                .distinctUntilChanged().collect { if (it) dropMediaNotification() }
         }
         val player = SegnoPlayer(controller, { PlaybackDependencies.resolveEntry(it) }, { id ->
             val session = app.sessions.connected
@@ -409,7 +396,6 @@ class PlaybackService : MediaLibraryService() {
             stationFeeds = ::stationFeeds,
             connect = live, liveRating = { app.liveRatings[it] })
         live.attach(player)
-        live.startPlayCounting()
         // A copy completed by any downloader can make the current transcode seekable for every session client.
         scope.launch { io.github.segno_app.android.cache.QueueCacheWorker.followPublishedCopies(app.offlineLibrary) { player.refreshSeekCapability() } }
         scope.launch {
@@ -445,7 +431,7 @@ class PlaybackService : MediaLibraryService() {
         androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(lifecycleObserver)
         // While a call (a transient focus loss) will resume playback, Media3 keeps its default foreground timeout
         // (10 min, as before BAT-6) instead of the 1 min one, and deep sleep waits; set before the suspension is published.
-        guard = AudioSessionGuard(this, controller, scope) { pending ->
+        guard = AudioSessionGuard(this, controller, scope, onNoisy = { live.pauseHere() }) { pending ->
             setForegroundServiceTimeoutMs(if (pending) DEFAULT_FOREGROUND_SERVICE_TIMEOUT_MS else BackgroundWorkPolicy.DEEP_SLEEP_GRACE_MS)
             transientHold.value = pending
         }
@@ -462,7 +448,7 @@ class PlaybackService : MediaLibraryService() {
             }
         }, { station, name -> sync?.expectStart(station, name) }, { sync }, { controller.isPlaying }, controller.state,
             viewing = { connect?.viewer() != null }, othersPlay = { connect?.viewer()?.playing == true && app.connect.store.state.value.connected },
-            connectLive = { connect?.takeIf { it.active() }?.let { c -> CarConnect(app.connect.store.state.value, c.session.queueId) } }) {
+            connectLive = { connect?.takeIf { it.active() }?.let { c -> CarConnect(app.connect.store.state.value, app.connect.liveQueueId().takeIf { c.holding() }) } }) {
             override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
                 val base = super.onConnect(session, controller)
                 if (!base.isAccepted) return base

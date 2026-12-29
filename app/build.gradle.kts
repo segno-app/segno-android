@@ -111,6 +111,11 @@ android {
     testOptions.unitTests.all {
         it.systemProperty("segnoQaAuto", providers.gradleProperty("segno.qaAuto").getOrElse("false"))
         it.systemProperty("releaseBuildConfig", layout.buildDirectory.file("generated/source/buildConfig/release/io/github/segno_app/android/BuildConfig.java").get().asFile.absolutePath)
+        val nativeDir = System.getenv("SEGNO_CORE_LIB_DIR")
+            ?: rootDir.parentFile?.resolve("segno-client/target/debug")?.takeIf { it.isDirectory }?.absolutePath
+        if (nativeDir != null) {
+            it.systemProperty("jna.library.path", nativeDir)
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -125,6 +130,8 @@ kotlin {
 dependencies {
     implementation(project(":core"))
     implementation(project(":store")) // STORE-0: resolves :store's Android variant (AndroidSQLiteDriver).
+    implementation("net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
+    testImplementation(libs.jna)
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation(libs.okhttp)
     implementation(libs.androidx.activity.compose)

@@ -197,7 +197,7 @@ class IndexWritesTest {
     @Test(timeout = 20_000) fun aRenameIsAPatchWithTheIndexVersionAndKeepsTheList() = runBlocking {
         route("/api/v1/playlists/pl_1", "PATCH") { json(playlistObject("pl_1", name = "Night", version = 4, songCount = 4, updatedBy = ME)) }
         assertEquals(PlaylistWrite.Done("pl_1"), writes.renamePlaylist("pl_1", "Night"))
-        assertEquals("\"3\"", only("PATCH", "/api/v1/playlists/pl_1").getHeader("If-Match"))
+        assertNull(only("PATCH", "/api/v1/playlists/pl_1").getHeader("If-Match"))
         assertEquals("Night", name("pl_1"))
         assertEquals(4L, version("pl_1"))
         assertEquals("the answer has no songIds: the stored list stays", listOf("so_3", "so_2", "so_1", "so_3"), join("pl_1"))
@@ -209,7 +209,7 @@ class IndexWritesTest {
         // The second so_3 (position 3); the first one stays.
         assertEquals(PlaylistWrite.Done("pl_1"), writes.removeFromPlaylist("pl_1", 3))
         val request = only("PUT", "/api/v1/playlists/pl_1")
-        assertEquals("\"3\"", request.getHeader("If-Match"))
+        assertNull(request.getHeader("If-Match"))
         assertEquals(listOf("so_3", "so_2", "so_1"), songIds(request))
         val sent = Json.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
         assertEquals("the PUT keeps the stored name", "Mix", sent["name"]!!.jsonPrimitive.content)
@@ -223,7 +223,7 @@ class IndexWritesTest {
     @Test(timeout = 20_000) fun aDeleteCarriesTheIndexVersionAndRemovesTheRowAndItsSongs() = runBlocking {
         route("/api/v1/playlists/pl_1", "DELETE") { MockResponse().setResponseCode(204) }
         assertEquals(PlaylistWrite.Done("pl_1"), writes.deletePlaylist("pl_1"))
-        assertEquals("\"3\"", only("DELETE", "/api/v1/playlists/pl_1").getHeader("If-Match"))
+        assertNull(only("DELETE", "/api/v1/playlists/pl_1").getHeader("If-Match"))
         assertNull(version("pl_1"))
         assertEquals(emptyList<String>(), join("pl_1"))
         assertNull(reader.playlist("pl_1").first())

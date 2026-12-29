@@ -73,16 +73,14 @@ class EngineHolderPlayer(
         controller.setRepeatMode(repeatOf(queue.queue.repeat))
         val current = controller.currentEntry
         val oldServer = controller.currentIndex?.let(serverIndexes::getOrNull)
-        // The playing song goes on where it is: the same song nearest its old place keeps the entry (and the audio).
         val kept = current?.let { c -> entries.indices.filter { entries[it].songId == c.songId }
-            .minByOrNull { kotlin.math.abs(indexes[it] - (oldServer ?: queue.queue.currentIndex)) } }
+            .minByOrNull { kotlin.math.abs(indexes[it] - (oldServer ?: queue.queue.resolvedIndex)) } }
         if (current != null && kept != null) {
             val list = entries.toMutableList().also { it[kept] = current }
             serverIndexes = indexes
             if (controller.adoptQueue(list)) { publish(); return true }
         }
-        // The current song is gone: Segno's current item, keeping play or pause.
-        return install(queue, queue.queue.currentIndex, 0, controller.isPlaying)
+        return install(queue, queue.queue.resolvedIndex, 0, controller.isPlaying)
     }
 
     override fun play() { if (controller.currentIndex == null) controller.play(0) else controller.play(); publish() }
@@ -103,11 +101,10 @@ class EngineHolderPlayer(
     fun serverIndexOf(entryIndex: Int): Int? = serverIndexes.getOrNull(entryIndex)
     fun songIdAt(entryIndex: Int): String? = controller.queue.getOrNull(entryIndex)?.songId
 
-    /** Segno's `repeat` mode followed locally (a gapless player queues the next item itself, §2.15). */
-    fun followRepeat(mode: String) = controller.setRepeatMode(repeatOf(mode))
+    override fun followRepeat(mode: String) = controller.setRepeatMode(repeatOf(mode))
 
     private fun entries(q: QueueWithSongs): Pair<List<QueueEntry>, List<Int>> {
-        val items = q.queue.items.orEmpty()
+        val items = q.queue.resolvedItems.orEmpty()
         val present = items.indices.filter { q.songs.containsKey(items[it]) }
         return present.map { entryOf(q.songs.getValue(items[it])) } to present
     }

@@ -248,21 +248,7 @@ class FakeSegnoServerTest {
             assertEquals(2L, appended["version"]!!.jsonPrimitive.content.toLong())
             assertEquals("a replay adds nothing", appended, client.appendToPlaylist(id, listOf("track-3"), "key-2"))
             assertEquals("Night", client.renamePlaylist(id, "Night", version = 2)["name"]!!.jsonPrimitive.content)
-            try {
-                client.renamePlaylist(id, "Again", version = 2)
-                fail("a used If-Match is a conflict")
-            } catch (e: SegnoError.Problem) {
-                assertEquals(409, e.status)
-                assertEquals(device.id, e.current!!["updatedBy"]!!.jsonObject["deviceId"]!!.jsonPrimitive.content)
-                assertEquals("3", e.current!!["version"]!!.jsonPrimitive.content)
-            }
-            server.foreignPlaylistChange = true
-            try {
-                client.deletePlaylist(id, version = 3)
-                fail("someone else changed it first")
-            } catch (e: SegnoError.Problem) {
-                assertEquals(FakeSegnoApi.OTHER_DEVICE, e.current!!["updatedBy"]!!.jsonObject["deviceId"]!!.jsonPrimitive.content)
-            }
+            assertEquals("Again", client.renamePlaylist(id, "Again", version = 2)["name"]!!.jsonPrimitive.content)
             client.deletePlaylist(id, version = 4)
             val changes = obj(get(server, "library/changes?cursor=$head&limit=500", signIn(server)))["changes"]!!.jsonArray.map { it.jsonObject }
             assertEquals(listOf("userdata", "playlist", "playlist", "playlist", "playlist", "playlist"), changes.map { it["type"]!!.jsonPrimitive.content })

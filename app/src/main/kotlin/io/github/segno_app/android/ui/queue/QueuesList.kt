@@ -139,10 +139,11 @@ internal fun QueuesList(controller: MediaController, revision: Int, fetcher: Cov
     // The controller is no state; [revision] (each player event) is what brings its isPlaying here.
     val isPlaying = remember(controller, revision) { controller.isPlaying }
     // "Playing on this phone" only while this phone holds the live queue (a viewer's player also says it plays).
-    val playingHere = isPlaying && live.queue?.lease?.deviceId.let { it == null || it == deviceId }
+    val playingHere = isPlaying && live.activePlayer?.deviceId.let { it == null || it == deviceId }
     val lastPlayer = live.snapshot?.lastPlayer
-    val rows = remember(snapshot, deviceId, currentId, playingHere, online, now, lastPlayer) {
-        snapshot?.let { QueueWords.rows(it, deviceId, currentId, playingHere, online, now ?: it.serverTimeMs ?: 0, lastPlayer) }.orEmpty()
+    val activePlayer = live.activePlayer
+    val rows = remember(snapshot, deviceId, currentId, playingHere, online, now, lastPlayer, activePlayer) {
+        snapshot?.let { QueueWords.rows(it, deviceId, currentId, playingHere, online, now ?: it.serverTimeMs ?: 0, lastPlayer, activePlayer) }.orEmpty()
     }
     var opening by remember { mutableStateOf<String?>(null) }
     // While it opens the list stays as tapped (order, the old queue's check); only the tapped row spins.

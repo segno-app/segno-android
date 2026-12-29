@@ -138,7 +138,7 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
         // §7.9.1: a Connect holder reads its queue and writes playback whether or not `queues` is listed.
         val holderPath = parts[0] == "queues" && ((parts.size == 2 && method == "GET") || (parts.size == 3 && parts[2] == "playback"))
         val level = level ?: if (holderPath) 0 else return problem(404, "not_found")
-        val runs = level >= 2 && query["fields"].orEmpty().split(',').contains("runs")
+        val runs = level >= 2 && (query["include"].orEmpty().split(',').contains("runs") || query["fields"].orEmpty().split(',').contains("runs"))
         if (parts[0] != "queues") return problem(404, "not_found")
         if (parts.size == 1) return when (method) {
             "GET" -> when (query["station"]) {

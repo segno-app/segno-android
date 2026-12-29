@@ -64,25 +64,26 @@ class SegnoClient(
     suspend fun health(): Health = call(request("health", auth = false), Health.serializer())
 
     /**
-     * §9.2 `POST /plays` `{clientNow, plays}` → the `200` answer. Timestamps are RFC 3339 UTC with ms (§2.10); a
-     * null `queueId` is left out and the account key never goes out. A `413` is `SegnoError.Problem(413, …)`.
+     * Connect v2 `POST /plays` `{"plays":[{"playInstanceId","songId","queueId?","playedAt"}]}` → `200` answer.
      */
     suspend fun plays(clientNowMs: Long, plays: List<io.github.segno_app.core.plays.PendingPlay>): io.github.segno_app.core.plays.PlaysAnswer {
         val body = buildJsonObject {
-            put("clientNow", rfc3339(clientNowMs))
             put("plays", JsonArray(plays.map { play ->
                 buildJsonObject {
-                    put("playId", play.playId)
+                    put("playInstanceId", play.playId)
                     put("songId", play.songId)
-                    put("clientPlayedAt", rfc3339(play.clientPlayedAt))
-                    put("playedMs", play.playedMs)
                     play.queueId?.let { put("queueId", it) }
-                    play.startedAt?.let { put("startedAt", rfc3339(it)) }
+                    put("playedAt", rfc3339(play.clientPlayedAt))
                 }
             }))
         }
-        return call(request("plays").post(body.toBody()), io.github.segno_app.core.plays.PlaysAnswer.serializer())
+        val answer = send(request("plays").post(body.toBody()))
+        return decodePlaysAnswer(answer.body)
     }
+
+    /** Connect v2 `POST /plays` with pre-serialized `segno-core` JSON body. */
+    suspend fun connectPlays(bodyJson: String): ConnectAnswer =
+        connect(request("plays").post(bodyJson.toRequestBody(JSON)))
 
     /** §3.2 `GET /me` (auth). */
     suspend fun me(): Me = call(request("me"), Me.serializer())
@@ -226,22 +227,22 @@ class SegnoClient(
         return call(request("playlists", id, "songs").post(body.toBody().sentOnce()).header("Idempotency-Key", idempotencyKey), JsonObject.serializer())
     }
 
-    /** §5.3 `PATCH /playlists/{id}` `{name}` with `If-Match: "<version>"` → `200` Playlist. */
-    suspend fun renamePlaylist(id: String, name: String, version: Long): JsonObject {
+    /** §5.3 `PATCH /playlists/{id}` `{name}` (Connect v2 last-write-wins) → `200` Playlist. */
+    suspend fun renamePlaylist(id: String, name: String, version: Long = 0): JsonObject {
         val body = buildJsonObject { put("name", name) }
-        return call(request("playlists", id).patch(body.toBody()).ifMatch(version), JsonObject.serializer())
+        return call(request("playlists", id).patch(body.toBody()), JsonObject.serializer())
     }
 
-    /** §5.3 `PUT /playlists/{id}` `{name, comment, public, songIds}` with `If-Match: "<version>"` → `200` Playlist. */
-    suspend fun replacePlaylist(id: String, body: PlaylistBody, version: Long): JsonObject {
+    /** §5.3 `PUT /playlists/{id}` `{name, comment, public, songIds}` (Connect v2 last-write-wins) → `200` Playlist. */
+    suspend fun replacePlaylist(id: String, body: PlaylistBody, version: Long = 0): JsonObject {
         // Every member goes out, a null `comment` too: a `PUT` is a whole replacement.
         val text = writeJson.encodeToString(PlaylistBody.serializer(), body)
-        return call(request("playlists", id).put(text.toRequestBody(JSON)).ifMatch(version), JsonObject.serializer())
+        return call(request("playlists", id).put(text.toRequestBody(JSON)), JsonObject.serializer())
     }
 
-    /** §5.3 `DELETE /playlists/{id}` with `If-Match: "<version>"` → `204`. */
-    suspend fun deletePlaylist(id: String, version: Long) {
-        call<Unit>(request("playlists", id).delete().ifMatch(version), null)
+    /** §5.3 `DELETE /playlists/{id}` (Connect v2 last-write-wins) → `204`. */
+    suspend fun deletePlaylist(id: String, version: Long = 0) {
+        call<Unit>(request("playlists", id).delete(), null)
     }
 
     // ---- Auto-DJ (§10.1) ----
@@ -264,8 +265,8 @@ class SegnoClient(
 
     // ---- queue reads (§7.2, §10.1); Connect writes through [connectPlayback] ----
 
-    /** §7.2 `GET /queues?fields=runs` (summaries, last played first). */
-    suspend fun queues(): Dated<List<SegnoQueue>> = queueCall(request("queues", query = mapOf("fields" to "runs"))) {
+    /** Connect v2 `GET /queues?include=runs` (summaries, last played first). */
+    suspend fun queues(): Dated<List<SegnoQueue>> = queueCall(request("queues", query = mapOf("include" to "runs"))) {
         json.decodeFromString(Items.serializer(SegnoQueue.serializer()), it).items
     }
 
@@ -277,7 +278,20 @@ class SegnoClient(
         QueueWithSongs(json.decodeFromJsonElement(SegnoQueue.serializer(), tree), read.songs.mapValues { (_, s) -> SegnoMapping.song(s) })
     }.value
 
-    // ==== Segno Connect (API §7.9) ====
+    /** Connect v2 `GET /queues/{id}?include=songs` returning both the raw JSON (for `segno-core`) and decoded [QueueWithSongs]. */
+    suspend fun connectQueueWithSongs(id: String): Pair<ConnectAnswer, QueueWithSongs?> {
+        val answer = connect(request("queues", id, query = mapOf("include" to "songs")).get())
+        val parsed = if (answer.status in 200..299) {
+            runCatching {
+                val tree = json.parseToJsonElement(answer.body)
+                val read = json.decodeFromJsonElement(QueueSongs.serializer(), tree)
+                QueueWithSongs(json.decodeFromJsonElement(SegnoQueue.serializer(), tree), read.songs.mapValues { (_, s) -> SegnoMapping.song(s) })
+            }.getOrNull()
+        } else null
+        return answer to parsed
+    }
+
+    // ==== Segno Connect v2 ====
 
     /** One Connect answer, mapped by the caller (every status; the body as text). An IOException means no answer. */
     class ConnectAnswer(val status: Int, val body: String, val serverTimeMs: Long?)
@@ -285,18 +299,17 @@ class SegnoClient(
     /** `GET /api/v1/<segments>` as a [ConnectAnswer] (`live`). */
     suspend fun connectGet(vararg segments: String): ConnectAnswer = connect(request(*segments).get())
 
-    /** `POST /api/v1/<segments>` with [body] (`live/command`, `live/edit`, `live/transfer`, `live/save-as-playlist`); [once]: see [sentOnce]. */
+    /** `POST /api/v1/<segments>` with [body] (`live/command`, `live/save-as-playlist`); [once]: see [sentOnce]. */
     suspend fun connectPost(body: JsonObject, vararg segments: String, once: Boolean = false): ConnectAnswer =
-        connect(request(*segments).post(body.toBody().let { if (once) it.sentOnce() else it }))
+        connectPostRaw(body.toString(), *segments, once = once)
 
-    /**
-     * §2.4 the holder's one write: `PATCH /queues/{id}/playback` with `Segno-Lease` and `If-Match`, and §2.9's
-     * `Segno-Command` (plus `Segno-Command-Error`) when it carries out a routed command.
-     */
-    suspend fun connectPlayback(queueId: String, body: JsonObject, leaseId: String, version: Long?, commandId: String?,
-        commandError: String?): ConnectAnswer = connect(request("queues", queueId, "playback").patch(body.toBody())
-            .header("Segno-Lease", leaseId)
-            .apply { version?.let { ifMatch(it) }; commandId?.let { header("Segno-Command", it) }; commandError?.let { header("Segno-Command-Error", it) } })
+    /** `POST /api/v1/<segments>` with pre-serialized JSON [bodyJson]. */
+    suspend fun connectPostRaw(bodyJson: String, vararg segments: String, once: Boolean = false): ConnectAnswer =
+        connect(request(*segments).post(bodyJson.toRequestBody(JSON).let { if (once) it.sentOnce() else it }))
+
+    /** Connect v2 `PATCH /api/v1/live/playback` with pre-serialized JSON [bodyJson] (no leases or If-Match). */
+    suspend fun connectPatchRaw(bodyJson: String, vararg segments: String): ConnectAnswer =
+        connect(request(*segments).patch(bodyJson.toRequestBody(JSON)))
 
     private suspend fun connect(builder: Request.Builder): ConnectAnswer {
         val request = builder.build()
@@ -306,13 +319,13 @@ class SegnoClient(
     }
 
     /**
-     * §2.3 `GET /events?since=` as a WebSocket. [pingMs]: OkHttp pings at this interval and fails the socket when no
-     * pong comes (the lost-contact signal; Segno's own pings are answered by OkHttp unseen).
+     * Connect v2 `GET /events?since=` as a WebSocket (string event cursor). [pingMs]: OkHttp pings at this interval
+     * and fails the socket when no pong comes (Segno's own pings are answered by OkHttp unseen).
      */
-    fun events(since: Long?, pingMs: Long, listener: okhttp3.WebSocketListener): okhttp3.WebSocket {
+    fun events(since: String?, pingMs: Long, listener: okhttp3.WebSocketListener): okhttp3.WebSocket {
         val client = http.newBuilder().pingInterval(pingMs, java.util.concurrent.TimeUnit.MILLISECONDS)
             .readTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS).build()
-        return client.newWebSocket(request("events", query = mapOf("since" to since?.toString())).build(), listener)
+        return client.newWebSocket(request("events", query = mapOf("since" to since)).build(), listener)
     }
 
     /** One queue read: `2xx` → the value with `Segno-Server-Time`; anything else throws [SegnoError]. */
@@ -333,7 +346,26 @@ class SegnoClient(
         throw problem(answer.status, answer.body)
     }
 
-    private fun Request.Builder.ifMatch(version: Long): Request.Builder = header("If-Match", "\"$version\"")
+    private fun decodePlaysAnswer(body: String): io.github.segno_app.core.plays.PlaysAnswer {
+        val obj = try { json.parseToJsonElement(body) as? JsonObject } catch (_: Exception) { null }
+            ?: throw SegnoError.Decoding()
+        val acceptedField = obj["accepted"]
+        val accepted = when (acceptedField) {
+            is JsonArray -> acceptedField.size
+            is kotlinx.serialization.json.JsonPrimitive -> acceptedField.content.toIntOrNull() ?: throw SegnoError.Decoding()
+            null -> 0
+            else -> throw SegnoError.Decoding()
+        }
+        val duplicates = (obj["duplicates"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 0
+        val rejected = (obj["rejected"] as? JsonArray).orEmpty().mapNotNull { elem ->
+            val ro = elem as? JsonObject ?: return@mapNotNull null
+            val id = ro.str("playInstanceId") ?: ro.str("playId") ?: return@mapNotNull null
+            val code = ro.str("reason") ?: ro.str("code") ?: ""
+            io.github.segno_app.core.plays.PlaysAnswer.Rejected(id, code)
+        }
+        return io.github.segno_app.core.plays.PlaysAnswer(accepted, duplicates, rejected)
+    }
+
     private fun JsonObject.toBody(): RequestBody = toString().toRequestBody(JSON)
 
     /**

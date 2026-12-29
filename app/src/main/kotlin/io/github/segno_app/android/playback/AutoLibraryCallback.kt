@@ -628,8 +628,7 @@ open class AutoLibraryCallback(
         // Bounded as the station load, so a dead link does not hold the command lock for the HTTP timeout.
         val outcome = withTimeoutOrNull(CarFallback.LIVE_TIMEOUT_MS) { app.connect.serial.withLock { commands.switch(queueId, here = true) } }
             ?: throw NothingToPlay(io.github.segno_app.core.queues.QueueWords.COULD_NOT_OPEN)
-        app.connect.resumeOutcome?.invoke(outcome)
-        val queue = playerQueue()?.takeIf { outcome is io.github.segno_app.core.connect.Outcome.PlayHere } ?: throw NothingToPlay(io.github.segno_app.core.queues.QueueWords.COULD_NOT_OPEN)
+        val queue = playerQueue()?.takeIf { outcome is io.github.segno_app.core.connect.Outcome.Applied } ?: throw NothingToPlay(io.github.segno_app.core.queues.QueueWords.COULD_NOT_OPEN)
         return tagged(queue.entries.map(SegnoPlayer::mediaItem), queue.currentIndex, queue.positionMs, active, keepQueue = true,
             station = queue.station, stationName = queue.stationName)
     }
@@ -668,14 +667,13 @@ open class AutoLibraryCallback(
             val within = stationEndsAt?.let { minOf(CarFallback.LIVE_TIMEOUT_MS, it - android.os.SystemClock.elapsedRealtime() - RESUMPTION_ITEMS_MS) }
                 ?: CarFallback.LIVE_TIMEOUT_MS
             val outcome = withTimeoutOrNull(within.coerceAtLeast(1)) { app.connect.serial.withLock { commands.play(here = here) } }
-                ?: io.github.segno_app.core.connect.Outcome.Failed(null, 0, null)
+                ?: io.github.segno_app.core.connect.Outcome.Failed(0, null)
             if (outcome is io.github.segno_app.core.connect.Outcome.Failed && outcome.code == "empty_queue")
                 return stationItems(session, PlayMusic.LIKED_STATION, PlayMusic.LIKED_NAME, stationEndsAt, here = here, car = car)
             // No answer from Segno: the phone's own queue, as offline (offline is a fallback).
             if (io.github.segno_app.core.connect.playsLocallyWithoutAnswer(outcome)) { reachable = false; noAnswer = true }
             else {
-                app.connect.resumeOutcome?.invoke(outcome)
-                val queue = playerQueue()?.takeIf { outcome is io.github.segno_app.core.connect.Outcome.PlayHere } ?: throw nothing(offline = false)
+                val queue = playerQueue()?.takeIf { outcome is io.github.segno_app.core.connect.Outcome.Applied } ?: throw nothing(offline = false)
                 return tagged(queue.entries.map(SegnoPlayer::mediaItem), queue.currentIndex, queue.positionMs, session, keepQueue = true)
             }
         }
@@ -720,8 +718,7 @@ open class AutoLibraryCallback(
         val outcome = withTimeoutOrNull(within.coerceAtLeast(1)) { app.connect.serial.withLock { commands.loadStation(station, here = here) } }
             ?: throw nothing(offline = false)
         if (outcome is io.github.segno_app.core.connect.Outcome.Failed && outcome.status == 401) app.sessions.segnoUnauthorized(active.token)
-        app.connect.resumeOutcome?.invoke(outcome)
-        val queue = playerQueue()?.takeIf { outcome is io.github.segno_app.core.connect.Outcome.PlayHere } ?: throw nothing(offline = false)
+        val queue = playerQueue()?.takeIf { outcome is io.github.segno_app.core.connect.Outcome.Applied } ?: throw nothing(offline = false)
         return tagged(queue.entries.map(SegnoPlayer::mediaItem), queue.currentIndex, queue.positionMs, active, keepQueue = true,
             station = station, stationName = name)
     }

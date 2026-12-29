@@ -5,7 +5,6 @@ import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import io.github.segno_app.core.connect.TrackCause
 import io.github.segno_app.core.playback.*
 import io.github.segno_app.core.sync.StationRules
 import kotlinx.coroutines.*
@@ -90,8 +89,6 @@ class SegnoPlayer(
     /** Connect owns the queue: starts, edits, Clear, repeat and shuffle go to Segno, whoever plays. */
     private fun connected() = connect?.active() == true
     private fun holding() = connect?.holding() == true
-    /** Holds a lease and plays it: its own skips and seeks act here. Paused here there is no lease (§7.9.4). */
-    private fun leased() = connect?.leased() == true
     private fun send(action: LiveAction) { connect?.send(action) }
     /** The list controllers see: the live queue's while viewing (the engine is empty then, or holds an old own queue). */
     private var swallowPlayUntil = 0L
@@ -231,13 +228,13 @@ class SegnoPlayer(
         return Futures.immediateVoidFuture()
     }
     override fun handleSetPlayWhenReady(playWhenReady: Boolean) = done {
-        PlaybackDiagnostics.onPlayWhenReadyHandled(playWhenReady) // records the request only; reads no player state
-        // A start's own Play (setMediaItems + prepare + play): the load already plays it where Play goes.
+        PlaybackDiagnostics.onPlayWhenReadyHandled(playWhenReady)
         if (connected() && playWhenReady && android.os.SystemClock.elapsedRealtime() < swallowPlayUntil) { swallowPlayUntil = 0; return@done }
-        if (connected() && playWhenReady) { if (!controller.isPlaying) send(LiveAction.Play); return@done }
-        if (connected() && !holding()) { send(LiveAction.Pause); return@done }
+        if (connected()) {
+            if (playWhenReady) { if (!controller.isPlaying) send(LiveAction.Play) } else send(LiveAction.Pause)
+            return@done
+        }
         if (playWhenReady) {
-            // Media3 keeps the ended timeline visible; Play explicitly restarts the retained queue.
             if (controller.status == "Finished") controller.play(0) else controller.play()
         } else controller.pause()
     }
@@ -318,18 +315,9 @@ class SegnoPlayer(
         controller.queue.filter { it.id.toString() in ids }.map { it.id }.takeIf { it.isNotEmpty() }?.let(controller::remove)
     }
 
-    /** A move here; under Connect its track write carries [cause] when the item really changed (§7.6). */
-    private fun moveByHand(cause: String, move: () -> Unit) {
-        val c = connect ?: return move()
-        val from = controller.currentIndex
-        // A load that waits for the network has not changed the index yet, but will.
-        c.byHand(cause) { move(); controller.currentIndex != from || controller.state.value.waiting != null }
-    }
-
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int) = done {
         PlaybackDiagnostics.onSeekHandled(mediaItemIndex, positionMs)
-        // Viewing, or paused here without a lease (§7.9.4): the move is a command, as from any controller.
-        if (connected() && !leased()) {
+        if (connected()) {
             val pos = positionMs.takeIf { it != C.TIME_UNSET } ?: 0
             send(when (seekCommand) {
                 Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> LiveAction.Previous
@@ -338,11 +326,10 @@ class SegnoPlayer(
             })
             return@done
         }
-        // The holder moves here (a track write with its cause tells Segno, §7.6); its Play waits for that write (ConnectPlayback).
         when (seekCommand) {
-            Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> moveByHand(TrackCause.PREVIOUS) { controller.previous() }
-            Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> moveByHand(TrackCause.NEXT) { controller.next() }
-            else -> moveByHand(TrackCause.JUMP) { controller.seek(mediaItemIndex, positionMs.takeIf { it != C.TIME_UNSET } ?: 0) }
+            Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> controller.previous()
+            Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> controller.next()
+            else -> controller.seek(mediaItemIndex, positionMs.takeIf { it != C.TIME_UNSET } ?: 0)
         }
     }
 

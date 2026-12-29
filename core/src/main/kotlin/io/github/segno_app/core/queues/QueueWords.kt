@@ -1,5 +1,6 @@
 package io.github.segno_app.core.queues
 
+import io.github.segno_app.core.connect.ActivePlayer
 import io.github.segno_app.core.connect.LastPlayer
 import io.github.segno_app.core.segno.DeviceHeader
 import io.github.segno_app.core.segno.epochMs
@@ -96,35 +97,31 @@ object QueueWords {
      * [online] false for S5. [lastPlayer]: the live view's (§7.9.3), for the current (live) queue's row.
      */
     fun rows(snapshot: QueueList.Snapshot, deviceId: String, currentQueueId: String?, playingHere: Boolean, online: Boolean,
-        nowMs: Long, lastPlayer: LastPlayer? = null): List<QueueRow> = snapshot.queues
+        nowMs: Long, lastPlayer: LastPlayer? = null, activePlayer: ActivePlayer? = null): List<QueueRow> = snapshot.queues
         .filter { it.station.isNullOrEmpty() }
-        .map { row(it, deviceId, currentQueueId, playingHere, online, snapshot.serverTimeMs, nowMs, lastPlayer) }
+        .map { row(it, deviceId, currentQueueId, playingHere, online, snapshot.serverTimeMs, nowMs, lastPlayer, activePlayer) }
 
     private fun row(q: SegnoQueue, deviceId: String, currentQueueId: String?, playingHere: Boolean, online: Boolean,
-        listedAtMs: Long?, nowMs: Long, lastPlayer: LastPlayer?): QueueRow {
+        listedAtMs: Long?, nowMs: Long, lastPlayer: LastPlayer?, activePlayer: ActivePlayer?): QueueRow {
         val current = q.id == currentQueueId
-        val songs = songs(q.itemCount)
-        val holder = q.lease?.takeIf { it.deviceId != null && it.deviceId != deviceId }
+        val songs = songs(q.resolvedItemCount)
+        val holder = activePlayer?.takeIf { current && it.deviceId != deviceId }
         val who = q.playedBy ?: q.updatedBy
         val whenMs = (q.playedAt ?: q.updatedAt)?.let(::epochMs)
         fun where(time: Long?) = listOfNotNull(songs, placeName(who, deviceId, capital = true), time?.let { ago(it, nowMs) }).joinToString(" · ")
         val elsewhere = holder?.takeIf { online }?.let { "Playing on ${otherName(it.deviceName, capital = false)}" }
-        // §7.9.3: the live queue paused or dropped on another device says so, with since when.
         val left = lastPlayer?.takeIf { current && online && it.shownState != LastPlayer.PLAYING }?.let { lastPlayerLine(it, deviceId, nowMs) }
         val detail = when {
             q.finished -> "$songs · Finished on ${placeName(who, deviceId, capital = false)}"
             current && playingHere -> "$songs · Playing on ${DeviceHeader.ownLabel(capital = false)}"
-            elsewhere != null && left == null -> "$elsewhere · $songs" // Paused inside its lease says so
+            elsewhere != null && left == null -> "$elsewhere · $songs"
             left != null -> "$songs · $left"
-            // S5: a lease seen at the read means nothing now: where it was, as of the read.
             holder != null -> listOfNotNull(songs, otherName(holder.deviceName, capital = true),
                 (listedAtMs ?: whenMs)?.let { ago(it, nowMs) }).joinToString(" · ")
             else -> where(whenMs)
         }
-        // "Switching": a queue another device plays is not offered: it shows, greyed out.
-        // Connect §2.5: any queue can be picked (`switch`); it plays where Play goes, also one another device plays.
         val tap = when { current -> RowTap.NOTHING; !online -> RowTap.NEEDS_SERVER; else -> RowTap.OPEN }
-        return QueueRow(q.id, title(q), detail, strip(q.runs.orEmpty(), q.currentIndex), current,
+        return QueueRow(q.id, title(q), detail, strip(q.runs.orEmpty(), q.resolvedIndex), current,
             dimmed = q.finished || (!online && !current), tap = tap, finished = q.finished,
             playingElsewhereOn = elsewhere, holderDeviceId = holder?.deviceId)
     }
@@ -136,7 +133,7 @@ object QueueWords {
     private fun title(q: SegnoQueue): String {
         if (!q.playlistId.isNullOrEmpty()) q.name.trim().takeIf { it.isNotEmpty() }?.let { return it }
         val albums = albumRuns(q.runs.orEmpty())
-        val run = albums.getOrNull(resumeAt(albums, q.currentIndex)) ?: return "Queue"
+        val run = albums.getOrNull(resumeAt(albums, q.resolvedIndex)) ?: return "Queue"
         // A blank title or album name from Segno is no title (the first row of a DJ-continued queue showed an empty line).
         return (if (run.count == 1) run.title?.takeIf { it.isNotBlank() } else null) ?: run.albumName?.takeIf { it.isNotBlank() } ?: "Queue"
     }

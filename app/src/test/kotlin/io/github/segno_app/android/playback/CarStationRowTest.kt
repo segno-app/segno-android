@@ -52,7 +52,7 @@ class CarStationRowTest {
 
     private fun queue(id: String, station: String?) = SegnoQueue(id, version = 1, station = station)
     private fun state(q: SegnoQueue?, connected: Boolean = true, catchingUp: Boolean = false, lostAtMs: Long? = null) =
-        LiveState(LiveSnapshot(q?.id, q), connected = connected, catchingUp = catchingUp, lostAtMs = lostAtMs)
+        LiveState(LiveSnapshot(liveQueueId = q?.id, queue = q), connected = connected, catchingUp = catchingUp, lostAtMs = lostAtMs)
 
     @Test fun aViewIsFreshOnlyOnThisConnectionWithContactAndAgreeingWithTheHeldQueue() {
         val calm = queue("q_st", "st_calm")
@@ -67,7 +67,7 @@ class CarStationRowTest {
     @Test fun aStaleViewIsReadAgainAndTheAnswerDecides() {
         // The persisted view says Calm; the Mac has since switched to the Jazz DJ.
         val old = CarConnect(state(queue("q_calm", "st_calm"), connected = false), heldQueueId = null)
-        val read = LiveSnapshot("q_jazz", queue("q_jazz", "st_jazz"))
+        val read = LiveSnapshot(liveQueueId = "q_jazz", queue = queue("q_jazz", "st_jazz"))
         assertEquals(CarLive("q_jazz", "st_jazz", holding = false), carLive(old, read))
         assertEquals("Calm is started, Jazz not kept", CarStationRow.Start, carStationRow("st_calm", carLive(old, read), false, null))
         val held = CarConnect(state(queue("q_calm", "st_calm"), connected = false), heldQueueId = "q_jazz")

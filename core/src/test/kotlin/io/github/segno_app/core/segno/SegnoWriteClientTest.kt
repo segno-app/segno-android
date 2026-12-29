@@ -68,7 +68,7 @@ class SegnoWriteClientTest {
         val lost = { _: RecordedRequest -> sent.incrementAndGet()
             json("{}").setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST) }
         fake.routes["/api/v1/playlists/pl_1/songs"] = lost
-        listOf("command", "edit", "save-as-playlist").forEach { fake.routes["/api/v1/live/$it"] = lost }
+        listOf("command", "save-as-playlist").forEach { fake.routes["/api/v1/live/$it"] = lost }
         suspend fun sentBy(call: suspend () -> Unit): Int {
             client.library() // leaves an open connection, as in the app
             sent.set(0)
@@ -94,22 +94,22 @@ class SegnoWriteClientTest {
         assertEquals(listOf("so_2"), body(request)["songIds"]!!.jsonArray.map { it.jsonPrimitive.content })
     }
 
-    @Test(timeout = 10_000) fun aRenameIsAPatchWithTheQuotedVersion() = runBlocking {
+    @Test(timeout = 10_000) fun aRenameIsAPatchWithoutIfMatch() = runBlocking {
         fake.routes["/api/v1/playlists/pl_1"] = { json(playlistObject("pl_1", name = "Night", version = 4, songCount = 4)) }
         val answer = client.renamePlaylist("pl_1", "Night", version = 3)
         assertEquals("Night", answer["name"]!!.jsonPrimitive.content)
         val request = only("PATCH", "/api/v1/playlists/pl_1")
-        assertEquals("\"3\"", request.getHeader("If-Match"))
+        assertNull(request.getHeader("If-Match"))
         val sent = body(request)
         assertEquals("Night", sent["name"]!!.jsonPrimitive.content)
         assertNull("a rename sends no list", sent["songIds"])
     }
 
-    @Test(timeout = 10_000) fun aReplaceIsAPutOfTheWholeListWithTheQuotedVersion() = runBlocking {
+    @Test(timeout = 10_000) fun aReplaceIsAPutOfTheWholeListWithoutIfMatch() = runBlocking {
         fake.routes["/api/v1/playlists/pl_1"] = { json(playlistObject("pl_1", name = "Mix", version = 4, songCount = 3)) }
         client.replacePlaylist("pl_1", PlaylistBody("Mix", comment = "synthetic", public = false, songIds = listOf("so_3", "so_2", "so_1")), version = 3)
         val request = only("PUT", "/api/v1/playlists/pl_1")
-        assertEquals("\"3\"", request.getHeader("If-Match"))
+        assertNull(request.getHeader("If-Match"))
         val sent = body(request)
         assertEquals("Mix", sent["name"]!!.jsonPrimitive.content)
         assertEquals("synthetic", sent["comment"]!!.jsonPrimitive.content)
@@ -117,10 +117,10 @@ class SegnoWriteClientTest {
         assertEquals(listOf("so_3", "so_2", "so_1"), sent["songIds"]!!.jsonArray.map { it.jsonPrimitive.content })
     }
 
-    @Test(timeout = 10_000) fun aDeleteCarriesTheQuotedVersionAndTakesA204() = runBlocking {
+    @Test(timeout = 10_000) fun aDeleteSendsNoIfMatchAndTakesA204() = runBlocking {
         fake.routes["/api/v1/playlists/pl_1"] = { MockResponse().setResponseCode(204) }
         client.deletePlaylist("pl_1", version = 3)
-        assertEquals("\"3\"", only("DELETE", "/api/v1/playlists/pl_1").getHeader("If-Match"))
+        assertNull(only("DELETE", "/api/v1/playlists/pl_1").getHeader("If-Match"))
     }
 
     @Test(timeout = 10_000) fun aVersionConflictCarriesCurrent() = runBlocking {

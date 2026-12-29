@@ -17,6 +17,8 @@ sqlite = "2.6.2"
 ksp = "2.3.12"
 # DB-4: app-wide settings; 1.2.x is the line of lifecycle 2.10 / activity 1.13 (coroutines 1.9). Apache-2.0.
 datastore = "1.2.1"
+# UniFFI Kotlin bindings runtime (Apache-2.0 / LGPL-2.1 dual-licensed).
+jna = "5.17.0"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -37,6 +39,7 @@ androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "
 androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
 androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
 androidx-sqlite-bundled = { module = "androidx.sqlite:sqlite-bundled", version.ref = "sqlite" }
+jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

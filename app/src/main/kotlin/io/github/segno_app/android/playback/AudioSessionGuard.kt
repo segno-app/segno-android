@@ -54,8 +54,13 @@ internal class SessionLockDriver(
 }
 
 /** One owner of focus, noisy handling and locks, independent of the decoder implementation. */
-internal class AudioSessionGuard(context: Context, private val controller: PlaybackController, scope: CoroutineScope,
-    resumePendingChanged: (Boolean) -> Unit = {}) {
+internal class AudioSessionGuard(
+    context: Context,
+    private val controller: PlaybackController,
+    scope: CoroutineScope,
+    private val onNoisy: () -> Unit = {},
+    resumePendingChanged: (Boolean) -> Unit = {},
+) {
     private val context = context.applicationContext
     private val audio = context.getSystemService(AudioManager::class.java)
     private val wake = context.getSystemService(PowerManager::class.java)
@@ -80,6 +85,7 @@ internal class AudioSessionGuard(context: Context, private val controller: Playb
         }.build()
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            onNoisy()
             controller.pause(immediate = true) // MP-3: safety first, no fade out of the speaker.
         }
     }

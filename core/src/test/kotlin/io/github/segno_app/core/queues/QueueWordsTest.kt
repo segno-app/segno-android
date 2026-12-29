@@ -1,5 +1,6 @@
 package io.github.segno_app.core.queues
 
+import io.github.segno_app.core.connect.ActivePlayer
 import io.github.segno_app.core.segno.DeviceHeader
 import java.time.Instant
 import org.junit.Assert.assertEquals
@@ -27,28 +28,29 @@ class QueueWordsTest {
     private fun at(msBefore: Long) = Instant.ofEpochMilli(NOW - msBefore).toString()
     private fun phone() = DeviceRef(PHONE, "Pixel 9")
     private fun mac() = DeviceRef(MAC, "Mac")
-    private fun leaseOf(by: DeviceRef) = Lease(deviceId = by.deviceId, deviceName = by.deviceName, expiresAt = at(-MIN))
+    private fun active(by: DeviceRef) = ActivePlayer(deviceId = by.deviceId.orEmpty(), deviceName = by.deviceName.orEmpty())
     private fun run(album: String, start: Int, count: Int, title: String? = null) =
         QueueRun(album, "Album $album", "Artist", QueueRun.RunCover("cover-$album"), start, count, title)
 
-    private fun queue(id: String, songs: Int, playedBy: DeviceRef? = null, playedAgo: Long? = null, lease: Lease? = null,
+    private fun queue(id: String, songs: Int, playedBy: DeviceRef? = null, playedAgo: Long? = null,
         finished: Boolean = false, updatedBy: DeviceRef? = playedBy, updatedAgo: Long = playedAgo ?: HOUR,
         runs: List<QueueRun> = listOf(run("$id-a", 0, songs)), currentIndex: Int = 0, station: String? = null) =
         SegnoQueue(id = id, name = "Name $id", itemCount = songs, currentIndex = currentIndex, version = 1, finished = finished,
-            playedBy = playedBy, playedAt = playedAgo?.let(::at), lease = lease, updatedBy = updatedBy, updatedAt = at(updatedAgo),
+            playedBy = playedBy, playedAt = playedAgo?.let(::at), updatedBy = updatedBy, updatedAt = at(updatedAgo),
             runs = runs, station = station)
 
     /** The mockup's A2 scenario, in the server's order (last played first). */
     private fun scenario() = QueueList.Snapshot(listOf(
-        queue("quiet", 17, phone(), 0, lease = leaseOf(phone())),
-        queue("copper", 31, mac(), 10 * MIN, lease = leaseOf(mac())),
+        queue("quiet", 17, phone(), 0),
+        queue("copper", 31, mac(), 10 * MIN),
         queue("velvet", 48, mac(), 2 * HOUR),
         queue("seven", 11, phone(), 26 * HOUR),
         queue("paper", 19, mac(), 30 * HOUR, finished = true),
     ), serverTimeMs = NOW)
 
     private fun rowsOf(snapshot: QueueList.Snapshot = scenario(), current: String? = "quiet", playingHere: Boolean = true,
-        online: Boolean = true, now: Long = NOW) = QueueWords.rows(snapshot, PHONE, current, playingHere, online, now)
+        online: Boolean = true, now: Long = NOW, activePlayer: ActivePlayer? = if (playingHere) active(phone()) else null) =
+        QueueWords.rows(snapshot, PHONE, current, playingHere, online, now, activePlayer = activePlayer)
 
     // ---- relative time ----
 
@@ -100,7 +102,7 @@ class QueueWordsTest {
         val rows = rowsOf()
         assertEquals(listOf(
             "17 songs · Playing on this phone",
-            "Playing on Mac · 31 songs",
+            "31 songs · Mac · 10 minutes ago",
             "48 songs · Mac · 2 hours ago",
             "11 songs · This phone · yesterday",
             "19 songs · Finished on Mac",
@@ -129,14 +131,14 @@ class QueueWordsTest {
         assertEquals(RowTap.OPEN, rows[4].tap)
     }
 
-    /** Mac queue-display spec §1.5: a queue another device plays says "Playing on <device>" (accent), not dimmed, pickable. */
-    @Test fun aQueueHeldByAnotherDeviceSaysWhereAndIsPickable() {
-        val held = rowsOf()[1]
+    /** Mac queue-display spec §1.5: the live queue played by another device says "Playing on <device>" (accent), not dimmed. */
+    @Test fun aQueueHeldByAnotherDeviceSaysWhere() {
+        val held = rowsOf(current = "copper", playingHere = false, activePlayer = active(mac()))[1]
         assertEquals("Playing on Mac · 31 songs", held.detail)
         assertEquals("Playing on Mac", held.playingElsewhereOn)
         assertFalse(held.dimmed)
-        assertEquals(RowTap.OPEN, held.tap)
-        assertFalse(held.current)
+        assertTrue(held.current)
+        assertEquals(RowTap.NOTHING, held.tap)
     }
 
     /** "Rule 10 in the list": a queue that ended here. */
@@ -149,7 +151,7 @@ class QueueWordsTest {
 
     /** "Play on an album page": the queue left here a moment ago is a paused row ("This phone · now"). */
     @Test fun aQueueJustLeftHereReadsThisPhoneNow() {
-        val snapshot = QueueList.Snapshot(listOf(queue("seven", 11, phone(), 0, lease = leaseOf(phone())),
+        val snapshot = QueueList.Snapshot(listOf(queue("seven", 11, phone(), 0),
             queue("quiet", 17, phone(), 20_000)), NOW)
         assertEquals(listOf("11 songs · Playing on this phone", "17 songs · This phone · now"),
             rowsOf(snapshot, current = "seven").map { it.detail })
@@ -168,11 +170,10 @@ class QueueWordsTest {
     /** Two devices may send the same name; "this phone" is decided by the device id, never by the name. */
     @Test fun thisPhoneIsTheDeviceIdNotTheName() {
         val twin = DeviceRef("dev-other", "Pixel 9")
-        val snapshot = QueueList.Snapshot(listOf(queue("twin", 4, twin, MIN, lease = leaseOf(twin)), queue("mine", 2, phone(), HOUR)),
+        val snapshot = QueueList.Snapshot(listOf(queue("twin", 4, twin, MIN), queue("mine", 2, phone(), HOUR)),
             NOW)
-        val rows = rowsOf(snapshot, current = null, playingHere = false)
+        val rows = rowsOf(snapshot, current = "twin", playingHere = false, activePlayer = active(twin))
         assertEquals("Playing on Pixel 9 · 4 songs", rows[0].detail)
-        assertEquals("another device plays it: picked with switch (Connect)", RowTap.OPEN, rows[0].tap)
         assertEquals("2 songs · This phone · 1 hour ago", rows[1].detail)
     }
 
@@ -182,7 +183,7 @@ class QueueWordsTest {
             DeviceHeader.kind = "tablet"
             assertEquals(listOf(
                 "17 songs · Playing on this tablet",
-                "Playing on Mac · 31 songs",
+                "31 songs · Mac · 10 minutes ago",
                 "48 songs · Mac · 2 hours ago",
                 "11 songs · This tablet · yesterday",
                 "19 songs · Finished on Mac",
@@ -196,10 +197,10 @@ class QueueWordsTest {
 
     @Test fun anUnnamedDeviceIsAnotherDevice() {
         val anon = DeviceRef("dev-anon", null)
-        val snapshot = QueueList.Snapshot(listOf(queue("a", 3, anon, 5 * MIN, lease = leaseOf(anon)), queue("b", 3, anon, 2 * HOUR)),
+        val snapshot = QueueList.Snapshot(listOf(queue("a", 3, anon, 5 * MIN), queue("b", 3, anon, 2 * HOUR)),
             NOW)
         assertEquals(listOf("Playing on another device · 3 songs", "3 songs · Another device · 2 hours ago"),
-            rowsOf(snapshot, current = null, playingHere = false).map { it.detail })
+            rowsOf(snapshot, current = "a", playingHere = false, activePlayer = active(anon)).map { it.detail })
     }
 
     /**
@@ -271,8 +272,7 @@ class QueueWordsTest {
         val rows = rowsOf(online = false, now = now)
         assertEquals(listOf(
             "17 songs · Playing on this phone",
-            // A lease seen 12 minutes ago means nothing now: where it was, as of the read.
-            "31 songs · Mac · 12 minutes ago",
+            "31 songs · Mac · 22 minutes ago",
             "48 songs · Mac · 2 hours ago",
             "11 songs · This phone · yesterday",
             "19 songs · Finished on Mac",
@@ -290,13 +290,12 @@ class QueueWordsTest {
             QueueWords.offlineHeader(null, NOW))
     }
 
-    // ---- a queue another device plays is not offered ----
+    // ---- a queue another device plays ----
 
-    @Test fun aQueueAnotherDevicePlaysIsPlayingOnAndNotTappable() {
-        val copper = rowsOf()[1]
+    @Test fun aNonCurrentQueueOpensAndTheLiveRemoteQueueShowsPlayingOn() {
+        val copper = rowsOf(current = "copper", playingHere = false, activePlayer = active(mac()))[1]
         assertEquals("Playing on Mac · 31 songs", copper.detail)
-        assertEquals("switch (Connect)", RowTap.OPEN, copper.tap)
-        assertEquals("also while the phone is idle", RowTap.OPEN, rowsOf(current = null, playingHere = false)[1].tap)
+        assertEquals(RowTap.NOTHING, copper.tap)
         assertEquals("a queue nobody plays still opens", RowTap.OPEN, rowsOf()[2].tap)
     }
 
@@ -384,10 +383,10 @@ class QueueWordsTest {
         assertEquals("offline (S5) as before", "31 songs · Mac · 10 minutes ago", rows(last("paused", 5 * MIN), online = false)[0].detail)
     }
 
-    @Test fun aMacPausedInsideItsLeaseIsPausedNotPlaying() {
-        val snapshot = QueueList.Snapshot(listOf(queue("copper", 31, mac(), MIN, lease = leaseOf(mac()))), serverTimeMs = NOW)
-        fun row(lp: io.github.segno_app.core.connect.LastPlayer?) =
-            QueueWords.rows(snapshot, PHONE, "copper", playingHere = false, online = true, nowMs = NOW, lastPlayer = lp)[0].detail
+    @Test fun aMacPausedShowsPausedNotPlaying() {
+        val snapshot = QueueList.Snapshot(listOf(queue("copper", 31, mac(), MIN)), serverTimeMs = NOW)
+        fun row(lp: io.github.segno_app.core.connect.LastPlayer?, ap: ActivePlayer? = active(mac())) =
+            QueueWords.rows(snapshot, PHONE, "copper", playingHere = false, online = true, nowMs = NOW, lastPlayer = lp, activePlayer = ap)[0].detail
         assertEquals("31 songs · Paused on Mac", row(last("paused", 20_000)))
         assertEquals("Playing on Mac · 31 songs", row(last("playing", MIN)))
     }

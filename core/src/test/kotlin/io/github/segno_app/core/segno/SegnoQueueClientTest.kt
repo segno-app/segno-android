@@ -35,7 +35,7 @@ class SegnoQueueClientTest {
             val c = client(server)
             server.mac.create("A", listOf("track-1", "track-2", "track-3"))
             val list = runBlocking { c.queues() }
-            assertEquals("GET", server.last.method); assertEquals("queues", server.last.path); assertEquals("fields=runs", server.last.query)
+            assertEquals("GET", server.last.method); assertEquals("queues", server.last.path); assertEquals("include=runs", server.last.query)
             assertNull("a summary has no items", list.value.single().items)
             assertEquals(3, list.value.single().itemCount)
             assertEquals(listOf("album-1" to 2, "album-2" to 1), list.value.single().runs!!.map { it.albumId to it.count })
@@ -86,7 +86,6 @@ class SegnoQueueClientTest {
             val q: SegnoQueue = runBlocking { c.queue("q_7Hk2") }.queue
             assertEquals(41L, q.version); assertEquals("playing", q.state); assertEquals(81_000L, q.positionMs)
             assertEquals("2026-11-21T18:42:07.311Z", q.playedAt); assertEquals("Pixel", q.playedBy!!.deviceName)
-            assertEquals("Pixel", q.lease!!.deviceName); assertNull(q.lease!!.leaseId)
             assertEquals(listOf(0 to 2, 2 to 1, 3 to 2), q.runs!!.map { it.start to it.count })
             assertEquals("A", q.runs!![1].title); assertNull(q.runs!![2].albumId); assertEquals("cv_4098", q.runs!![0].cover!!.id)
             val list = runBlocking { c.queues() }

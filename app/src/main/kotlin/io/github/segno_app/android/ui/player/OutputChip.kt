@@ -49,8 +49,8 @@ import io.github.segno_app.android.ui.theme.LocalSegnoAccent
 /** The live state, and whether another device is what Now Playing shows (this device is a viewer). */
 class LiveShown(val state: LiveState, val deviceId: String?, val pendingTransfer: String? = null) {
     val queue get() = state.queue
-    val holderName: String? get() = queue?.lease?.deviceName?.takeIf { queue?.lease?.deviceId != deviceId }
-    private val elsewhereId: String? get() = queue?.lease?.deviceId?.takeIf { it != deviceId }
+    val holderName: String? get() = state.activePlayer?.deviceName?.takeIf { state.activePlayer?.deviceId != deviceId }
+    private val elsewhereId: String? get() = state.activePlayer?.deviceId?.takeIf { it != deviceId }
         ?: state.snapshot?.playTarget?.takeIf { !it.here && it.deviceId != deviceId }?.deviceId
     /** The device the live queue is with (holding it, or the play target after a pause), when it is not this device. */
     val elsewhere: String? get() = holderName ?: state.snapshot?.playTarget?.takeIf { !it.here && it.deviceId != deviceId }?.deviceName
@@ -169,7 +169,7 @@ internal fun OutputSheet(live: LiveShown, onDismiss: () -> Unit) {
     val app = LocalContext.current.applicationContext as SegnoApp
     val me = live.deviceId
     val devices = playOnDevices(live)
-    val current = live.queue?.lease?.deviceId ?: live.state.snapshot?.playTarget?.takeIf { !it.here }?.deviceId
+    val current = live.state.activePlayer?.deviceId ?: live.state.snapshot?.playTarget?.takeIf { !it.here }?.deviceId
     // The one sheet style (ui/common/SheetStyle.kt); only the title, no cover or track line.
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = io.github.segno_app.android.ui.common.SheetSurface,
         contentColor = Ink.primary) {
