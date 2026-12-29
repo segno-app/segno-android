@@ -38,7 +38,7 @@ class ConnectMachineTest {
 
         override fun install(queue: QueueWithSongs, index: Int, positionMs: Long, play: Boolean): Boolean {
             val songId = queue.queue.resolvedItems?.getOrNull(index) ?: return false
-            calls.add("install:$index:$songId@$positionMs:$play")
+            calls.add("install:${queue.queue.id}:$index:$songId@$positionMs:$play")
             livePositionMs = positionMs
             _state.value = _state.value.copy(index = index, songId = songId, playing = play, positionMs = positionMs, finished = false)
             return true
@@ -184,7 +184,7 @@ class ConnectMachineTest {
         machine.wsFrame(liveEnvelope(10, livePlayingJson(10, "d_phone", "so_1", 1500)))
         runCurrent()
         assertTrue(machine.isOnlineActive())
-        assertTrue(player.calls.any { it == "install:0:so_1@1500:true" })
+        assertTrue(player.calls.any { it == "install:q_1:0:so_1@1500:true" })
 
         // Another device takes over -> immediate local Stop.
         machine.wsFrame(liveEnvelope(11, livePlayingJson(11, "d_mac", "so_1", 1500)))
@@ -302,7 +302,7 @@ class ConnectMachineTest {
         assertFalse("targetHere clears headphone inhibition", machine.outputInhibited())
         assertTrue(machine.isOnlineActive())
         assertTrue("must not bounce back with pause", transport.posts.none { it.second.contains(""""action":"pause"""") })
-        assertTrue(player.calls.last().startsWith("install:0:so_1"))
+        assertTrue(player.calls.last().startsWith("install:q_1:0:so_1"))
         machine.close()
     }
 
@@ -315,7 +315,7 @@ class ConnectMachineTest {
         assertTrue(playerA.calls.isEmpty())
         machineA.attachPlayer(playerA)
         runCurrent()
-        assertTrue("expected install after attach: ${playerA.calls}", playerA.calls.any { it == "install:0:so_1@1500:true" })
+        assertTrue("expected install after attach: ${playerA.calls}", playerA.calls.any { it == "install:q_1:0:so_1@1500:true" })
         machineA.close()
 
         // Part B: First queueWithSongs fails -> retries and installs once fetch succeeds.
@@ -333,7 +333,7 @@ class ConnectMachineTest {
         advanceTimeBy(1_500L)
         runCurrent()
         assertEquals(2, attempts)
-        assertTrue("expected install after retry: ${playerB.calls}", playerB.calls.any { it == "install:0:so_1@1500:true" })
+        assertTrue("expected install after retry: ${playerB.calls}", playerB.calls.any { it == "install:q_1:0:so_1@1500:true" })
         machineB.close()
     }
 
@@ -361,7 +361,7 @@ class ConnectMachineTest {
 
         machine.wsFrame(liveEnvelope(10, dupLive(10, "e_1", 0, 20_000, "pi_1")))
         runCurrent()
-        assertEquals("install:0:so_1@20000:true", player.calls.last())
+        assertEquals("install:q_dup:0:so_1@20000:true", player.calls.last())
 
         // Previous at 20s into track 0 -> emits PlayNow(so_1, 0): must seek to 0 instead of returning early!
         player.livePositionMs = 20_000L
@@ -369,10 +369,10 @@ class ConnectMachineTest {
         runCurrent()
         assertEquals("seek:0", player.calls.last())
 
-        // Jump to second occurrence of so_1 (entryId e_3, index 2) -> must install at index 2, NOT index 0!
-        machine.wsFrame(liveEnvelope(11, dupLive(11, "e_3", 2, 0, "pi_2")))
+        // Local Jump to second occurrence of so_1 (entryId e_3, index 2) WITHOUT server snapshot -> must install at index 2!
+        machine.press("""{"action":"jump","entryId":"e_3","index":2,"songId":"so_1","positionMs":0}""")
         runCurrent()
-        assertEquals("install:2:so_1@0:true", player.calls.last())
+        assertEquals("install:q_dup:2:so_1@0:true", player.calls.last())
         machine.close()
     }
 
@@ -391,7 +391,7 @@ class ConnectMachineTest {
 
         machine.press("""{"action":"play"}""")
         runCurrent()
-        assertTrue(player.calls.last().startsWith("install:0:so_1"))
+        assertTrue(player.calls.last().startsWith("install:q_1:0:so_1"))
         machine.close()
     }
 
@@ -465,6 +465,113 @@ class ConnectMachineTest {
         assertEquals(3, order.size)
         assertTrue("expected patch#2 before transfer, got $order", order[1].startsWith("patch#2:") && order[1].contains("12000"))
         assertTrue("expected transfer third, got $order", order[2].startsWith("post:") && order[2].contains(""""action":"transfer""""))
+        machine.close()
+    }
+
+    @Test fun switchingCachedQueuesInstallsNewQueueEvenWhenFirstSongMatches() = runTest {
+        val (machine, transport, player) = makeRig()
+        // Seed second cached queue q_2 = [so_1, so_3].
+        val entries2 = listOf(SegnoQueueEntry("f_1", "so_1", "al_1", 60000), SegnoQueueEntry("f_2", "so_3", "al_2", 60000))
+        val q2 = SegnoQueue(id = "q_2", name = "Other", itemsVersion = 1, entries = entries2,
+            playback = SegnoPlaybackRef("f_1", "so_1", 0, 0, "pi_q2"), state = "playing", version = 1).hydrate()
+        val raw2 = """{"id":"q_2","name":"Other","itemsVersion":1,"entries":[{"entryId":"f_1","songId":"so_1","albumId":"al_1","durationMs":60000},{"entryId":"f_2","songId":"so_3","albumId":"al_2","durationMs":60000}],"playback":{"entryId":"f_1","songId":"so_1","index":0,"positionMs":0,"playInstanceId":"pi_q2"},"positionMsAt":0,"state":"playing","version":1}"""
+        transport.queues["q_2"] = raw2 to QueueWithSongs(q2, mapOf("so_1" to Song("so_1", "One"), "so_3" to Song("so_3", "Three")))
+
+        fun liveFor(rev: Long, qid: String, e1: String, s2: String, e2: String, pi: String) = """{
+            "liveRevision":$rev,"serverTime":"2026-12-22T04:00:00.100Z",
+            "queue":{"id":"$qid","name":"Q","itemsVersion":1,"entries":[{"entryId":"$e1","songId":"so_1","albumId":"al_1","durationMs":60000},{"entryId":"$e2","songId":"$s2","albumId":"al_1","durationMs":60000}],
+                "playback":{"entryId":"$e1","songId":"so_1","index":0,"positionMs":0,"playInstanceId":"$pi"},
+                "positionMsAt":0,"state":"playing","repeat":"off","version":$rev},
+            "activePlayer":{"deviceId":"d_phone","deviceName":"Dev","expiresAt":"2026-12-22T04:01:10.000Z","activationKind":"play"},"devices":[]}"""
+
+        // Cache q_2 first, then play q_1 at index 0 (so_1), then switch back to q_2 at index 0 (so_1).
+        machine.wsFrame(liveEnvelope(10, liveFor(10, "q_2", "f_1", "so_3", "f_2", "pi_a")))
+        runCurrent()
+        assertEquals("install:q_2:0:so_1@0:true", player.calls.last())
+
+        machine.wsFrame(liveEnvelope(11, liveFor(11, "q_1", "e_1", "so_2", "e_2", "pi_b")))
+        runCurrent()
+        assertEquals("install:q_1:0:so_1@0:true", player.calls.last())
+
+        machine.wsFrame(liveEnvelope(12, liveFor(12, "q_2", "f_1", "so_3", "f_2", "pi_c")))
+        runCurrent()
+        assertEquals("must install q_2 instead of seeking q_1 in place", "install:q_2:0:so_1@0:true", player.calls.last())
+        machine.close()
+    }
+
+    @Test fun offlineMissingSongSkipsAndCreditsActualPlayableSong() = runTest {
+        val persisted = CopyOnWriteArrayList<String>()
+        val outbox = object : OutboxStorage {
+            override fun load(): String? = null
+            override fun save(playsJson: String) { persisted.add(playsJson) }
+        }
+        val (machine, transport, player) = makeRig(outbox)
+        // [so_1, missing so_2, so_3, so_4]
+        val entries = listOf(
+            SegnoQueueEntry("e_1", "so_1", "al_1", 60000),
+            SegnoQueueEntry("e_2", "so_2", "al_1", 60000),
+            SegnoQueueEntry("e_3", "so_3", "al_1", 60000),
+            SegnoQueueEntry("e_4", "so_4", "al_1", 60000),
+        )
+        val q = SegnoQueue(id = "q_miss", name = "Miss", itemsVersion = 1, entries = entries,
+            playback = SegnoPlaybackRef("e_1", "so_1", 0, 0, "pi_1"), state = "playing", version = 1).hydrate()
+        val entriesJson = """[{"entryId":"e_1","songId":"so_1","albumId":"al_1","durationMs":60000},{"entryId":"e_2","songId":"so_2","albumId":"al_1","durationMs":60000},{"entryId":"e_3","songId":"so_3","albumId":"al_1","durationMs":60000},{"entryId":"e_4","songId":"so_4","albumId":"al_1","durationMs":60000}]"""
+        val raw = """{"id":"q_miss","name":"Miss","itemsVersion":1,"entries":$entriesJson,"playback":{"entryId":"e_1","songId":"so_1","index":0,"positionMs":0,"playInstanceId":"pi_1"},"positionMsAt":0,"state":"playing","version":1}"""
+        // so_2 is missing!
+        transport.queues["q_miss"] = raw to QueueWithSongs(q, mapOf("so_1" to Song("so_1", "1"), "so_3" to Song("so_3", "3"), "so_4" to Song("so_4", "4")))
+
+        val liveJson = """{"liveRevision":10,"serverTime":"2026-12-22T04:00:00.100Z",
+            "queue":{"id":"q_miss","name":"Miss","itemsVersion":1,"entries":$entriesJson,
+                "playback":{"entryId":"e_1","songId":"so_1","index":0,"positionMs":0,"playInstanceId":"pi_1"},
+                "positionMsAt":0,"state":"playing","repeat":"off","version":10},
+            "activePlayer":{"deviceId":"d_phone","deviceName":"Dev","expiresAt":"2026-12-22T04:01:10.000Z","activationKind":"play"},"devices":[]}"""
+        machine.wsFrame(liveEnvelope(10, liveJson))
+        runCurrent()
+        machine.wsDisconnected(explicitQuit = false)
+        runCurrent()
+        assertTrue(machine.isOfflineLocal())
+
+        // Disconnect network for queue fetches too, finish so_1 -> skips missing so_2, installs so_3, reconciles Rust to so_3.
+        transport.onQueueWithSongs = { _ -> SegnoClient.ConnectAnswer(0, "", null) to null }
+        player.finishCurrentTrack(nextIndex = 2, nextSongId = "so_3")
+        runCurrent()
+        assertEquals("install:q_miss:2:so_3@0:true", player.calls.last())
+
+        // Finish so_3 -> outbox MUST credit so_1 and so_3, NEVER missing so_2!
+        player.finishCurrentTrack(nextIndex = 3, nextSongId = "so_4")
+        runCurrent()
+        val lastOutbox = persisted.last()
+        assertTrue("expected so_1 in outbox: $lastOutbox", lastOutbox.contains(""""songId":"so_1""""))
+        assertTrue("expected so_3 in outbox: $lastOutbox", lastOutbox.contains(""""songId":"so_3""""))
+        assertFalse("must NOT credit missing so_2: $lastOutbox", lastOutbox.contains(""""songId":"so_2""""))
+        machine.close()
+    }
+
+    @Test fun missingFinalSongStopsInsteadOfLoopingPreviousTrack() = runTest {
+        val (machine, transport, player) = makeRig()
+        // [so_1, missing so_2] with repeat = off
+        val entries = listOf(SegnoQueueEntry("e_1", "so_1", "al_1", 60000), SegnoQueueEntry("e_2", "so_2", "al_1", 60000))
+        val q = SegnoQueue(id = "q_tail", name = "Tail", itemsVersion = 1, entries = entries,
+            playback = SegnoPlaybackRef("e_1", "so_1", 0, 0, "pi_1"), state = "playing", version = 1).hydrate()
+        val entriesJson = """[{"entryId":"e_1","songId":"so_1","albumId":"al_1","durationMs":60000},{"entryId":"e_2","songId":"so_2","albumId":"al_1","durationMs":60000}]"""
+        val raw = """{"id":"q_tail","name":"Tail","itemsVersion":1,"entries":$entriesJson,"playback":{"entryId":"e_1","songId":"so_1","index":0,"positionMs":0,"playInstanceId":"pi_1"},"positionMsAt":0,"state":"playing","version":1}"""
+        transport.queues["q_tail"] = raw to QueueWithSongs(q, mapOf("so_1" to Song("so_1", "1")))
+
+        val liveJson = """{"liveRevision":10,"serverTime":"2026-12-22T04:00:00.100Z",
+            "queue":{"id":"q_tail","name":"Tail","itemsVersion":1,"entries":$entriesJson,
+                "playback":{"entryId":"e_1","songId":"so_1","index":0,"positionMs":0,"playInstanceId":"pi_1"},
+                "positionMsAt":0,"state":"playing","repeat":"off","version":10},
+            "activePlayer":{"deviceId":"d_phone","deviceName":"Dev","expiresAt":"2026-12-22T04:01:10.000Z","activationKind":"play"},"devices":[]}"""
+        machine.wsFrame(liveEnvelope(10, liveJson))
+        runCurrent()
+        val installsBefore = player.calls.count { it.startsWith("install:") }
+
+        // Finishing so_1 advances Rust to missing so_2 -> must STOP/PAUSE cleanly, NOT loop back to so_1!
+        player.finishCurrentTrack()
+        runCurrent()
+        assertEquals("must not reinstall so_1 in a loop", installsBefore, player.calls.count { it.startsWith("install:") })
+        assertEquals("stop", player.calls.last())
+        assertTrue("must pause on server: ${transport.posts}", transport.posts.any { it.second.contains(""""action":"pause"""") })
         machine.close()
     }
 }

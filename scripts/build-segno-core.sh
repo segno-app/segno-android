@@ -21,8 +21,12 @@ if [[ -z "$NDK_DIR" || ! -d "$NDK_DIR" ]]; then
 fi
 
 LINKER="$(ls "$NDK_DIR"/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android*-clang | sort -V | tail -n 1)"
+SYSROOT="$(rustc --print sysroot)"
+CARGO_DIR="${CARGO_HOME:-$HOME/.cargo}"
+REMAP_FLAGS="--remap-path-prefix=$CARGO_DIR=/cargo --remap-path-prefix=$CORE_REPO=/segno-client --remap-path-prefix=$SYSROOT=/rustc --remap-path-prefix=$HOME=/build -C strip=symbols"
 echo "Building Android arm64-v8a libsegno_core_ffi.so using $LINKER..."
 CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$LINKER" \
+RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$REMAP_FLAGS" \
   cargo build --release --target aarch64-linux-android --manifest-path "$CORE_REPO/Cargo.toml" -p segno-core-ffi
 
 mkdir -p "$ROOT/app/src/main/jniLibs/arm64-v8a"

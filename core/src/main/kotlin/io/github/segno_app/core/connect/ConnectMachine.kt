@@ -81,6 +81,10 @@ class ConnectMachine(
     // Signaled whenever a queue finishes installing into [player] so callers (e.g. Android Auto) can await it.
     private val installedQueueFlow = MutableStateFlow<Pair<String, Long>?>(null)
     private var installSeq = 0L
+    // Tracks the currently installed queue (queueId, itemsVersion) so switching cached queues never seeks in place.
+    private var installedQueueKey: Pair<String, Long>? = null
+    // Pending seamless adopt for cold-offline local playback handed over to the server.
+    @Volatile private var pendingColdAdopt: Pair<List<String>, Int>? = null
 
     // Deferred PlayNow while waiting for player attachment or queue songs fetch.
     private data class PendingPlay(
@@ -123,7 +127,9 @@ class ConnectMachine(
         playerObserverJob?.cancel()
         playerObserverJob = null
         player = p
-        if (p != null) {
+        if (p == null) {
+            installedQueueKey = null
+        } else {
             val initial = p.state.value
             lastAdvances = initial.advances
             lastFinished = initial.finished
@@ -198,6 +204,11 @@ class ConnectMachine(
     fun outputInhibited(): Boolean = !closed && runCatching { handle.outputInhibited() }.getOrDefault(false)
 
     fun currentInstallSeq(): Long = installedQueueFlow.value?.second ?: 0L
+
+    /** Marks an outgoing cold-offline handover so its server activation adopts the running audio without restarting. */
+    fun markColdHandover(songIds: List<String>, index: Int) {
+        pendingColdAdopt = songIds to index
+    }
 
     /** Awaits installation of [queueId] into the attached player after [afterSeq] within [timeoutMs]. */
     suspend fun awaitInstalled(queueId: String, afterSeq: Long, timeoutMs: Long = 5_000L): Boolean {
@@ -394,20 +405,6 @@ class ConnectMachine(
         }
     }
 
-    private fun resolveTargetIndex(liveQueue: SegnoQueue, songId: String): Int {
-        val pb = liveQueue.playback
-        if (pb?.entryId != null) {
-            liveQueue.entries?.indexOfFirst { it.entryId == pb.entryId && it.songId == songId }
-                ?.takeIf { it >= 0 }
-                ?.let { return it }
-        }
-        if (pb != null && liveQueue.resolvedItems?.getOrNull(pb.index) == songId) {
-            return pb.index
-        }
-        return liveQueue.resolvedItems?.indexOfFirst { it == songId }?.takeIf { it >= 0 }
-            ?: liveQueue.resolvedIndex
-    }
-
     private fun applyEngineCommand(gen: Long, cmd: FfiEngineCommand) {
         val p = player
         when (cmd) {
@@ -420,8 +417,8 @@ class ConnectMachine(
                 val posMs = cmd.positionMs.toLong()
                 val liveQueue = latestLive?.queue
                 val queueId = liveQueue?.id ?: return
-                val targetIdx = resolveTargetIndex(liveQueue, cmd.songId)
-                val entryId = liveQueue.playback?.entryId?.takeIf { liveQueue.playback.songId == cmd.songId }
+                val targetIdx = cmd.index.toInt()
+                val entryId = cmd.entryId.ifEmpty { null }
 
                 if (p == null) {
                     // Retain the start request until the playback service attaches [HolderPlayer].
@@ -433,8 +430,10 @@ class ConnectMachine(
                 }
 
                 val cur = p.state.value
-                // Only suppress reloading on a confirmed gapless auto-advance or our own missing-song jump echo.
-                if (posMs == 0L && cur.playing && cur.songId == cmd.songId && cur.index == targetIdx) {
+                val sameInstalledQueue = installedQueueKey == (queueId to liveQueue.itemsVersion)
+                // Only suppress reloading on a confirmed gapless auto-advance or our own missing-song jump echo
+                // within the exact same installed queue version.
+                if (sameInstalledQueue && posMs == 0L && cur.playing && cur.songId == cmd.songId && cur.index == targetIdx) {
                     if (gaplessAutoAdvancedTo == (targetIdx to cmd.songId)) {
                         return
                     }
@@ -448,9 +447,16 @@ class ConnectMachine(
                 val cached = cachedQueues[queueId]
                 val hasExactEntries = liveQueue.entries != null ||
                     queueEntries[queueId]?.first == liveQueue.itemsVersion
-                if (cached != null && hasExactEntries && cached.songs.containsKey(cmd.songId)) {
-                    // Same occurrence already loaded & playing (e.g. Previous at >3s): seek directly without rebuilding.
-                    if (cur.playing && cur.songId == cmd.songId && cur.index == targetIdx) {
+                val canUseCached = cached != null && hasExactEntries && (
+                    cached.songs.containsKey(cmd.songId) ||
+                        handle.isOfflineLocal() ||
+                        cached.queue.itemsVersion >= liveQueue.itemsVersion
+                )
+                if (canUseCached) {
+                    // Same occurrence in the exact same installed queue (e.g. Previous at >3s): seek without rebuilding.
+                    if (sameInstalledQueue && cur.playing && cur.songId == cmd.songId && cur.index == targetIdx &&
+                        cached.songs.containsKey(cmd.songId)
+                    ) {
                         p.seek(posMs)
                         installedQueueFlow.value = queueId to ++installSeq
                     } else {
@@ -475,6 +481,7 @@ class ConnectMachine(
             FfiEngineCommand.Stop -> {
                 pendingPlay = null
                 reconciledInstall = null
+                pendingColdAdopt = null
                 queueFetchRetryJob?.cancel()
                 queueFetchRetryJob = null
                 queueFetchRetryAttempt = 0
@@ -482,6 +489,7 @@ class ConnectMachine(
                     // Keep the local queue and cursor intact when paused offline.
                     p?.pause()
                 } else {
+                    installedQueueKey = null
                     p?.stop()
                 }
             }
@@ -526,21 +534,60 @@ class ConnectMachine(
         expectedSongId: String,
         posMs: Long,
     ) {
-        val installed = p.install(qws, targetIdx, posMs, play = true)
-        if (!installed) {
-            // No playable song exists locally in this queue: pause rather than heartbeating silence.
-            if (handle.isOnlineActive()) {
+        val items = qws.queue.resolvedItems.orEmpty()
+        // If cold-offline playback just handed over this exact queue & cursor while playing, adopt without restarting audio.
+        val coldAdopt = pendingColdAdopt
+        if (coldAdopt != null && coldAdopt.first == items && coldAdopt.second == targetIdx &&
+            p.state.value.playing && p.state.value.songId == expectedSongId
+        ) {
+            pendingColdAdopt = null
+            if (p.adopt(qws)) {
+                installedQueueKey = qws.queue.id to qws.queue.itemsVersion
+                installedQueueFlow.value = qws.queue.id to ++installSeq
+                return
+            }
+        }
+        pendingColdAdopt = null
+
+        // Never jump backwards to an earlier song when the tail is missing (would loop forever and double-credit).
+        val forwardPlayable = (targetIdx until items.size).firstOrNull { qws.songs.containsKey(items[it]) }
+        val playableIdx = forwardPlayable
+            ?: if (qws.queue.repeat == "all") (0 until targetIdx.coerceAtMost(items.size)).firstOrNull { qws.songs.containsKey(items[it]) } else null
+
+        if (playableIdx == null) {
+            if (handle.isOfflineLocal()) {
+                p.pause()
+                val effects = handle.press(nowMono(), nowWall(), """{"action":"pause"}""")
+                runEffects(effects)
+            } else if (handle.isOnlineActive()) {
+                installedQueueKey = null
+                p.stop()
                 val effects = handle.press(nowMono(), nowWall(), """{"action":"pause"}""")
                 runEffects(effects)
             }
             return
         }
+
+        val effectivePos = if (playableIdx == targetIdx) posMs else 0L
+        val installed = p.install(qws, playableIdx, effectivePos, play = true)
+        if (!installed) {
+            if (handle.isOnlineActive() || handle.isOfflineLocal()) {
+                if (!handle.isOfflineLocal()) installedQueueKey = null
+                val effects = handle.press(nowMono(), nowWall(), """{"action":"pause"}""")
+                runEffects(effects)
+            }
+            return
+        }
+        installedQueueKey = qws.queue.id to qws.queue.itemsVersion
         installedQueueFlow.value = qws.queue.id to ++installSeq
 
-        // If a missing/unplayable song forced the player to skip ahead, reconcile Rust & server to the actual entry.
-        val actualIdx = p.state.value.index
-        val actualSongId = p.state.value.songId
-        if (actualIdx != null && actualSongId != null && actualSongId != expectedSongId && handle.isOnlineActive()) {
+        // If missing/unplayable song(s) forced skipping forward (online OR offline), reconcile Rust to the actual entry
+        // before the next track completion so play attribution credits the real song, not the missing one.
+        val actualIdx = p.state.value.index ?: playableIdx
+        val actualSongId = p.state.value.songId ?: items[playableIdx]
+        if ((actualIdx != targetIdx || actualSongId != expectedSongId) &&
+            (handle.isOnlineActive() || handle.isOfflineLocal())
+        ) {
             reconciledInstall = actualIdx to actualSongId
             val actualEntryId = qws.queue.entryIdAt(actualIdx)
             val jumpJson = buildJsonObject {
@@ -672,7 +719,9 @@ class ConnectMachine(
                         val idx = resolvePendingIndex(hydrated, pending)
                         installAndReconcile(gen, p, updatedQws, idx, pending.songId, pending.positionMs)
                     } else if (handle.isOnlineActive() && latestLive?.queue?.id == queueId && p != null) {
-                        p.adopt(updatedQws)
+                        if (p.adopt(updatedQws)) {
+                            installedQueueKey = updatedQws.queue.id to updatedQws.queue.itemsVersion
+                        }
                     }
                 } else if (pendingPlay?.queueId == queueId && handle.isOnlineActive()) {
                     // Transient fetch failure while active: retain pendingPlay and retry with bounded backoff.

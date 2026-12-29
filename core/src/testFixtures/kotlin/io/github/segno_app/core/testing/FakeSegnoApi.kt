@@ -78,10 +78,10 @@ internal class FakeSegnoApi(
     private val sockets = ConcurrentHashMap<okhttp3.WebSocket, String>()
     private val frames = java.util.concurrent.atomic.AtomicLong()
 
-    /** `{id, type, at, serverTime, data}` (§7.9.2), on the queues' clock. */
+    /** `{id, type, at, serverTime, data}` (Connect v2 string event IDs), on the queues' clock. */
     private fun frame(type: String, data: String): String {
         val at = FakeSegnoQueues.time(queues.nowMs())
-        return """{"id":${frames.incrementAndGet()},"type":"$type","at":"$at","serverTime":"$at","data":$data}"""
+        return """{"id":"${frames.incrementAndGet()}","type":"$type","at":"$at","serverTime":"$at","data":$data}"""
     }
 
     /**

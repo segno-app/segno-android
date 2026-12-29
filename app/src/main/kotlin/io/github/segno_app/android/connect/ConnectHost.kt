@@ -180,6 +180,14 @@ class ConnectHost(private val app: SegnoApp, private val scope: CoroutineScope) 
     /** True while local playback is inhibited after a headphone disconnect. */
     fun isOutputInhibited(): Boolean = machine?.outputInhibited() == true
 
+    /** Car requests and explicit local taps while headphone-inhibited (when nobody else plays) target this device. */
+    fun localIntentHere(): Boolean {
+        if (carRequest()) return true
+        if (!isOutputInhibited()) return false
+        val ap = store.state.value.activePlayer
+        return ap == null || ap.deviceId == deviceId
+    }
+
     /** Explicit app quit: waits briefly for [release], then closes the WS with 4000 "quit". */
     fun quit(release: kotlinx.coroutines.Job?) {
         quitJob = scope.launch {

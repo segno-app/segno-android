@@ -630,11 +630,13 @@ open class AutoLibraryCallback(
         val deadline = android.os.SystemClock.elapsedRealtime() + CarFallback.LIVE_TIMEOUT_MS
         val outcome = withTimeoutOrNull(CarFallback.LIVE_TIMEOUT_MS) { app.connect.serial.withLock { commands.switch(queueId, here = true) } }
             ?: throw NothingToPlay(io.github.segno_app.core.queues.QueueWords.COULD_NOT_OPEN)
-        if (outcome is io.github.segno_app.core.connect.Outcome.Applied) {
-            val remaining = (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1L)
-            app.connect.machine?.awaitInstalled(outcome.queue?.id ?: queueId, beforeSeq, remaining)
+        if (outcome !is io.github.segno_app.core.connect.Outcome.Applied) {
+            throw NothingToPlay(io.github.segno_app.core.queues.QueueWords.COULD_NOT_OPEN)
         }
-        val queue = playerQueue()?.takeIf { outcome is io.github.segno_app.core.connect.Outcome.Applied } ?: throw NothingToPlay(io.github.segno_app.core.queues.QueueWords.COULD_NOT_OPEN)
+        val remaining = (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1L)
+        val installed = app.connect.machine?.awaitInstalled(outcome.queue?.id ?: queueId, beforeSeq, remaining) ?: false
+        if (!installed) throw NothingToPlay(io.github.segno_app.core.queues.QueueWords.COULD_NOT_OPEN)
+        val queue = playerQueue() ?: throw NothingToPlay(io.github.segno_app.core.queues.QueueWords.COULD_NOT_OPEN)
         return tagged(queue.entries.map(SegnoPlayer::mediaItem), queue.currentIndex, queue.positionMs, active, keepQueue = true,
             station = queue.station, stationName = queue.stationName)
     }
@@ -681,14 +683,12 @@ open class AutoLibraryCallback(
             // No answer from Segno: the phone's own queue, as offline (offline is a fallback).
             if (io.github.segno_app.core.connect.playsLocallyWithoutAnswer(outcome)) { reachable = false; noAnswer = true }
             else {
-                if (outcome is io.github.segno_app.core.connect.Outcome.Applied) {
-                    val targetQueueId = outcome.queue?.id ?: app.connect.liveQueueId()
-                    if (targetQueueId != null) {
-                        val remaining = (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1L)
-                        app.connect.machine?.awaitInstalled(targetQueueId, beforeSeq, remaining)
-                    }
-                }
-                val queue = playerQueue()?.takeIf { outcome is io.github.segno_app.core.connect.Outcome.Applied } ?: throw nothing(offline = false)
+                if (outcome !is io.github.segno_app.core.connect.Outcome.Applied) throw nothing(offline = false)
+                val targetQueueId = outcome.queue?.id ?: app.connect.liveQueueId() ?: throw nothing(offline = false)
+                val remaining = (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1L)
+                val installed = app.connect.machine?.awaitInstalled(targetQueueId, beforeSeq, remaining) ?: false
+                if (!installed) throw nothing(offline = false)
+                val queue = playerQueue() ?: throw nothing(offline = false)
                 return tagged(queue.entries.map(SegnoPlayer::mediaItem), queue.currentIndex, queue.positionMs, session, keepQueue = true)
             }
         }
@@ -735,14 +735,12 @@ open class AutoLibraryCallback(
         val outcome = withTimeoutOrNull(within.coerceAtLeast(1)) { app.connect.serial.withLock { commands.loadStation(station, here = here) } }
             ?: throw nothing(offline = false)
         if (outcome is io.github.segno_app.core.connect.Outcome.Failed && outcome.status == 401) app.sessions.segnoUnauthorized(active.token)
-        if (outcome is io.github.segno_app.core.connect.Outcome.Applied) {
-            val targetQueueId = outcome.queue?.id ?: app.connect.liveQueueId()
-            if (targetQueueId != null) {
-                val remaining = (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1L)
-                app.connect.machine?.awaitInstalled(targetQueueId, beforeSeq, remaining)
-            }
-        }
-        val queue = playerQueue()?.takeIf { outcome is io.github.segno_app.core.connect.Outcome.Applied } ?: throw nothing(offline = false)
+        if (outcome !is io.github.segno_app.core.connect.Outcome.Applied) throw nothing(offline = false)
+        val targetQueueId = outcome.queue?.id ?: app.connect.liveQueueId() ?: throw nothing(offline = false)
+        val remaining = (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1L)
+        val installed = app.connect.machine?.awaitInstalled(targetQueueId, beforeSeq, remaining) ?: false
+        if (!installed) throw nothing(offline = false)
+        val queue = playerQueue() ?: throw nothing(offline = false)
         return tagged(queue.entries.map(SegnoPlayer::mediaItem), queue.currentIndex, queue.positionMs, active, keepQueue = true,
             station = station, stationName = name)
     }

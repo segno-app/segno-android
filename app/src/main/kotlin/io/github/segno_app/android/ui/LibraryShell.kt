@@ -430,7 +430,7 @@ private fun LibraryContent(session: Session, banner: @Composable () -> Unit, ope
         playAlbums = { albums -> prepareAlbums(albums) { playSongs(it) } },
         // Connect §2.15: Segno builds the artist's queue (offline the phone's own catalogue, above).
         playArtist = { id, order -> !phoneActionsNow() && app.reachability.state.value.reachable &&
-            app.connect.run(replaces = true) { it.loadArtist(id, order) } },
+            app.connect.run(replaces = true) { it.loadArtist(id, order, here = app.connect.localIntentHere()) } },
         enqueueAlbums = { albums, then -> prepareAlbums(albums) { songs -> if (then != null) then(songs) else enqueueSongs(songs) } },
         openAlbum = { album -> openAlbum(album.id, album.artworkId, coverKnown = album.coverId != null) },
         openArtist = { id -> openArtist(id) },

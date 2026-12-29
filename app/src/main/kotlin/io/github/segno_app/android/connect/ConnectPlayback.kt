@@ -76,8 +76,10 @@ class ConnectPlayback(
         scope.launch {
             host.store.state.collectLatest { s ->
                 val q = s.queue
-                if (q != null && resolved.stale(q.id, q.resolvedVersion)) resolve(q)
-                if (s.connected && !s.stale && coldOfflineLocal && !holding() && !offlineLocal()) {
+                // Never resolve empty entries while slim itemsOmitted is awaiting hydration.
+                if (q != null && !q.itemsOmitted && resolved.stale(q.id, q.resolvedVersion)) resolve(q)
+                // Wait for the first authoritative live snapshot (!catchingUp) before deciding yield vs. handover.
+                if (s.connected && !s.stale && !s.catchingUp && coldOfflineLocal && !holding() && !offlineLocal()) {
                     coldOfflineLocal = false
                     if (controller.isPlaying) {
                         val ap = s.activePlayer
@@ -92,6 +94,7 @@ class ConnectPlayback(
                             val c = host.commands
                             if (songIds.isNotEmpty() && c != null) {
                                 log("cold offline: handing over local queue (${songIds.size} songs) at $idx @ ${pos}ms")
+                                host.machine?.markColdHandover(songIds, idx)
                                 scope.launch {
                                     serial.withLock { bounded { c.loadSongs(songIds, idx, here = true, positionMs = pos) } }
                                 }
@@ -108,7 +111,7 @@ class ConnectPlayback(
         scope.launch {
             app.librarySync.completed.collect {
                 val q = host.store.state.value.queue ?: return@collect
-                if (!resolved.stale(q.id, q.resolvedVersion, indexChanged = true)) return@collect
+                if (q.itemsOmitted || !resolved.stale(q.id, q.resolvedVersion, indexChanged = true)) return@collect
                 resolve(q)
                 if (resolved.shows(q.id, q.resolvedVersion)) player.refreshLive()
             }
@@ -166,7 +169,7 @@ class ConnectPlayback(
         if (!active() || holding() || offlineLocal()) return null
         val s = host.store.state.value
         val q = s.queue ?: return LiveDisplay(emptyList(), 0, false, "off") { 0 }
-        val items = if (resolved.shows(q.id, q.resolvedVersion)) resolved.items else placeholders(q)
+        val items = if (!q.itemsOmitted && resolved.shows(q.id, q.resolvedVersion)) resolved.items else placeholders(q)
         return LiveDisplay(
             items = items,
             currentIndex = q.resolvedIndex,
@@ -177,13 +180,7 @@ class ConnectPlayback(
 
     private val serial get() = host.serial
 
-    /** Car requests and explicit local taps while headphone-inhibited (when nobody else plays) target this device. */
-    private fun localIntentHere(): Boolean {
-        if (host.carRequest()) return true
-        if (!host.isOutputInhibited()) return false
-        val ap = host.store.state.value.activePlayer
-        return ap == null || ap.deviceId == host.deviceId
-    }
+    private fun localIntentHere(): Boolean = host.localIntentHere()
 
     fun send(action: LiveAction) {
         val c = host.commands ?: return

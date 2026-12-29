@@ -392,9 +392,22 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
     /** [live]: the Connect members too (§7.9.2 `positionMsAt`, §7.9.3 `now`, §2.15 `albumIds`). */
     private fun json(q: Q, caller: String?, items: Boolean = true, runs: Boolean = false, songs: Boolean = false, live: Boolean = false): String {
         val b = StringBuilder("{")
-        b.append(""""id":"${q.id}","name":${str(q.name)},""")
-        if (items) b.append(""""items":[${q.items.joinToString(",") { str(it) }}],""")
-        b.append(""""itemCount":${q.items.size},"currentIndex":${q.currentIndex},"currentSongId":${q.items.getOrNull(q.currentIndex)?.let(::str) ?: "null"},""")
+        b.append(""""id":"${q.id}","name":${str(q.name)},"itemsVersion":${q.version},"repeat":"off",""")
+        if (items) {
+            b.append(""""items":[${q.items.joinToString(",") { str(it) }}],""")
+            val entriesJson = q.items.mapIndexed { i, songId ->
+                val albumId = albumOf(songId)?.let(::str) ?: "null"
+                val dur = info(songId)?.durationMs ?: 240_000L
+                """{"entryId":"e_${q.id}_$i","songId":${str(songId)},"albumId":$albumId,"durationMs":$dur}"""
+            }.joinToString(",")
+            b.append(""""entries":[$entriesJson],""")
+        }
+        val curSong = q.items.getOrNull(q.currentIndex)
+        val playbackJson = curSong?.let { songId ->
+            """{"entryId":"e_${q.id}_${q.currentIndex}","songId":${str(songId)},"index":${q.currentIndex},"positionMs":${livePosition(q)},"playInstanceId":"pi_${q.id}_${q.version}"}"""
+        } ?: "null"
+        b.append(""""playback":$playbackJson,""")
+        b.append(""""itemCount":${q.items.size},"currentIndex":${q.currentIndex},"currentSongId":${curSong?.let(::str) ?: "null"},""")
         b.append(""""positionMs":${q.positionMs},"positionAt":"${time(q.positionAt)}","state":"${q.state}","finished":${q.finished},""")
         b.append(""""version":${q.version},"updatedAt":"${time(q.updatedAt)}","updatedBy":${ref(q.updatedBy)},""")
         if ((level ?: 0) >= 3) b.append(""""playedAt":${q.playedAt?.let { "\"${time(it)}\"" } ?: "null"},"playedBy":${ref(q.playedBy)},""")
@@ -476,6 +489,7 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
     @Volatile var push: (deviceId: String?, type: String, data: String) -> Unit = { _, _, _ -> }
 
     private var liveId: String? = null
+    private var liveRevision = 1L
     private var lastPlayer: String? = null
     private var lastPlayerState: String? = null
     private var lastPlayerSince = 0L
@@ -491,7 +505,7 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
      */
     fun opened(deviceId: String, deviceName: String, register: (view: String) -> Unit) = synchronized(lock) {
         names[deviceId] = deviceName; expireAll()
-        register(liveView(null))
+        register(liveEventData())
         sockets.merge(deviceId, 1, Int::plus); publish(); flush()
     }
 
@@ -512,19 +526,27 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
         val seen = "${q?.id}|${q?.version}|${q?.leaseDevice}|${q?.state}|$lastPlayer|$lastPlayerState|${sockets.keys.sorted()}"
         if (seen == shown) return
         shown = seen
-        outbox += Triple(null, "live.updated", liveView(null))
+        liveRevision++
+        outbox += Triple(null, "live.updated", liveEventData())
     }
+
+    private fun liveEventData(): String =
+        """{"liveRevision":$liveRevision,"serverTime":"${time(now())}","live":${liveView(null)}}"""
 
     /** Sends the queued events; only under [lock], so they go out in the order the state changed. */
     private fun flush() { val frames = outbox.toList(); outbox.clear(); frames.forEach { (to, type, data) -> push(to, type, data) } }
 
-    /** §7.9.3; the holder sees its own `leaseId` ([caller]), `live.updated` (null) nobody's. */
+    /** Connect v2 live snapshot (`liveRevision`, `serverTime`, `activePlayer`, `queue`, `devices`, `lastPlayer`). */
     private fun liveView(caller: String?): String {
         val q = live()
         val devices = names.keys.sortedByDescending { it in sockets }.joinToString(",") { d ->
             """{"deviceId":${str(d)},"deviceName":${str(names[d] ?: d)},"platform":"test","app":"segno-test","kind":"phone",""" +
                 """"online":${d in sockets},"isHolder":${q?.leaseDevice == d},"canPlay":true,"lastSeenAt":"${time(now())}"}"""
         }
+        val activePlayer = q?.takeIf { it.leaseDevice != null && it.state == "playing" }?.let { active ->
+            val d = active.leaseDevice!!
+            """{"deviceId":${str(d)},"deviceName":${str(names[d] ?: d)},"expiresAt":"${time(active.leaseExpiresAt)}","activationKind":"play"}"""
+        } ?: "null"
         val target = lastPlayer?.takeIf { it in sockets && (q?.leaseDevice == it || lastPlayerState == "paused") }
         val playTarget = target?.let { """{"deviceId":${str(it)},"deviceName":${str(names[it] ?: it)},"reason":"lastPlayer"}""" }
             ?: """{"deviceId":null,"deviceName":null,"reason":"here"}"""
@@ -532,7 +554,8 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
             """{"deviceId":${str(it)},"deviceName":${str(names[it] ?: it)},"platform":"test","kind":"phone","online":${it in sockets},""" +
                 """"state":"$lastPlayerState","since":"${time(lastPlayerSince)}"}"""
         } ?: "null"
-        return """{"liveQueueId":${q?.id?.let(::str) ?: "null"},"queue":${q?.let { json(it, caller, live = true) } ?: "null"},""" +
+        return """{"liveRevision":$liveRevision,"serverTime":"${time(now())}","activePlayer":$activePlayer,""" +
+            """"liveQueueId":${q?.id?.let(::str) ?: "null"},"queue":${q?.let { json(it, caller, live = true) } ?: "null"},""" +
             """"devices":[$devices],"playTarget":$playTarget,"resumeWindowEndsAt":null,"lastPlayer":$last,"endOfQueue":null,""" +
             """"nowPlayingAlbumId":${nowPlayingAlbum(q, target)?.let(::str) ?: "null"}}"""
     }
@@ -556,6 +579,7 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
 
     private fun liveRoute(device: String, method: String, path: String, fields: JsonObject?): Answer {
         if (path == "live" && method == "GET") return Answer(200, liveView(device))
+        if (path == "live/playback" && method == "PATCH") return livePlaybackPatch(device, fields ?: return problem(400, "invalid_request"))
         if (method != "POST" || fields == null) return problem(if (method == "POST") 400 else 404, if (method == "POST") "invalid_request" else "not_found")
         return when (path) {
             "live/command" -> command(device, fields)
@@ -564,17 +588,27 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
         }
     }
 
-    /**
-     * §7.9.5 `POST /live/command`, the actions the app sends. Simplified (from the contract, not Segno's code):
-     * - One player online at most (a scripted [Device] has no socket), so the Play rule (§7.9.7) always answers
-     *   `play_here` to the caller: no routed start, no `no_player`, no resume window (`resumeWindowEndsAt` null).
-     * - `pause` and `jump` with an online holder go to it as `queue.command` (`sent`), else Segno writes them
-     *   (`applied`). No `command.done`/`command.failed`; `Segno-Command` headers are not read.
-     * - `load`: `songIds`, `albumId`, `playlistId`, `stationId` (`artistId` is `400`); the queue's name is the given one.
-     * - Stations: the pick is [stationPick] (no Liked fallback when a station runs dry); no "left early = skipped".
-     * - Leases: no expiry grace, no lease return after an expiry, expiry is lazy (on the next request).
-     * - Not modelled: `next`, `previous`, `seek`, `shuffle`, `repeat`, transfer, end of queue (`endOfQueue` null).
-     */
+    /** Connect v2 `PATCH /api/v1/live/playback`: active player heartbeats, track advances, seeks, and EOQ finish. */
+    private fun livePlaybackPatch(device: String, f: JsonObject): Answer {
+        val q = live()
+        if (q == null || q.leaseDevice != device || q.state != "playing") {
+            return problem(409, "not_active")
+        }
+        f.long("index")?.toInt()?.takeIf { it in q.items.indices }?.let { q.currentIndex = it }
+        f.long("positionMs")?.let { q.positionMs = clamp(q, it); q.positionAt = now() }
+        if (f.bool("finished") == true) {
+            q.finished = true; q.state = "stopped"; q.leaseId = null; q.leaseDevice = null; lastPaused(device)
+        } else {
+            renew(q, null)
+            lastPlayed(device, "playing")
+        }
+        liveRevision++
+        return Answer(
+            200,
+            """{"liveRevision":$liveRevision,"itemsVersion":${q.version},"serverTime":"${time(now())}","expiresAt":"${time(q.leaseExpiresAt)}"}""",
+        )
+    }
+
     private fun command(device: String, f: JsonObject): Answer {
         val id = f.text("commandId") ?: "c_${++nextId}"
         val q = live()
@@ -583,18 +617,30 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
             "pause" -> pause(q, device, id)
             "jump" -> jump(q, device, id, f)
             "load" -> load(device, id, f)
-            "new" -> { val fresh = emptyLive(device, f.text("name").orEmpty()); outcome(id, fresh, device, "applied") }
+            "new", "new_queue" -> { val fresh = emptyLive(device, f.text("name").orEmpty()); liveRevision++; outcome(id, fresh, device, "applied") }
             "switch" -> switch(device, id, f)
+            "transfer" -> if (q == null || q.items.isEmpty()) problem(400, "empty_queue") else playHere(q, f.text("toDeviceId") ?: device, id)
+            "claim" -> {
+                val targetQ = f.text("queueId")?.let(queues::get) ?: q ?: return problem(404, "not_found")
+                f.long("index")?.toInt()?.takeIf { it in targetQ.items.indices }?.let { targetQ.currentIndex = it }
+                f.long("positionMs")?.let { targetQ.positionMs = clamp(targetQ, it); targetQ.positionAt = now() }
+                playHere(targetQ, device, id)
+            }
             "skipAlbum" -> skipAlbum(q, device, id)
             "dislike" -> dislike(q, device, id, f)
+            "edit_insert" -> edit(device, JsonObject(buildMap {
+                put("op", JsonPrimitive(when (f.text("at")) { "next" -> "playNext"; "start" -> "insert"; else -> "append" }))
+                if (f.text("at") == "start") put("at", JsonPrimitive(0))
+                f["songIds"]?.let { put("songIds", it) }
+            }))
             else -> problem(400, "invalid_request")
         }
     }
 
-    /** The command answer (§7.9.5): `202` (an edit `200`); the lease only for `play_here`. */
+    /** Connect v2 command answer carrying `live` (plus v1 compatibility fields). */
     private fun outcome(commandId: String, q: Q?, caller: String, outcome: String, target: String? = null, withQueue: Boolean = true,
-        status: Int = 202): Answer = Answer(status,
-        """{"commandId":${str(commandId)},"queueId":${q?.id?.let(::str) ?: "null"},"outcome":"$outcome","target":${ref(target)},""" +
+        status: Int = 200): Answer = Answer(status,
+        """{"live":${liveView(caller)},"commandId":${str(commandId)},"queueId":${q?.id?.let(::str) ?: "null"},"outcome":"$outcome","target":${ref(target)},""" +
             """"lease":${if (outcome == "play_here" && q != null) leaseJson(q, caller) else "null"},""" +
             """"queue":${if (withQueue && q != null) json(q, caller, live = true) else "null"}}""")
 
@@ -627,7 +673,7 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
             q.leaseId = "ls_${++nextId}"; q.leaseDevice = device; q.leaseGrantedAt = now(); q.leaseExpiresAt = now() + leaseTtlMs
             q.version++
         }
-        liveId = q.id; q.finished = false
+        liveId = q.id; q.finished = false; q.state = "playing"; q.positionAt = now(); lastPlayed(device, "playing"); liveRevision++
         return outcome(commandId, q, device, "play_here", target = device)
     }
 
