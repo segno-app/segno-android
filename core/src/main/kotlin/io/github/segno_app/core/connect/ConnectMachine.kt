@@ -1,10 +1,14 @@
 package io.github.segno_app.core.connect
 
 import io.github.segno_app.core.queues.QueueWithSongs
+import io.github.segno_app.core.queues.SegnoQueue
 import io.github.segno_app.core.queues.SegnoQueueEntry
 import io.github.segno_app.core.segno.SegnoClient
 import io.github.segno_app.core.segno.str
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
@@ -31,8 +35,10 @@ class FileOutboxStorage(private val file: java.io.File) : OutboxStorage {
  * Connect v2 runtime driver wrapping Rust `segno-core` ([MachineHandle] with [FfiPolicy.Mobile]).
  *
  * Strictly serializes all `MachineHandle` transitions and HTTP playback mutations (`POST /live/command`
- * and `PATCH /live/playback`) so Pause can never overtake Seek, manages the single wake timer,
- * hydrates slim `itemsOmitted` live snapshots, and drives [HolderPlayer] + play outbox uploads.
+ * and `PATCH /live/playback`) so ownership-changing commands never overtake coalesced Seek PATCHes,
+ * samples live playback position before heartbeats/commands/reconnects, manages the single wake timer,
+ * version-hydrates slim `itemsOmitted` live snapshots, reconciles missing songs, and drives
+ * [HolderPlayer] + ordered off-Main play outbox persistence.
  */
 class ConnectMachine(
     private val deviceId: String,
@@ -41,6 +47,7 @@ class ConnectMachine(
     private val store: LiveStore,
     private val outboxStorage: OutboxStorage? = null,
     private val policy: FfiPolicy = FfiPolicy.Mobile,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val monotonicMs: () -> Long = { System.nanoTime() / 1_000_000L },
     private val wallMs: () -> Long = { System.currentTimeMillis() },
     private val onOpenWs: () -> Unit = {},
@@ -56,25 +63,43 @@ class ConnectMachine(
     @Volatile private var player: HolderPlayer? = null
     private var playerObserverJob: Job? = null
     private var wakeJob: Job? = null
+    private var queueFetchRetryJob: Job? = null
+    private var queueFetchRetryAttempt = 0
+    private var outboxWriterJob: Job? = null
+    private val outboxChannel = Channel<String>(Channel.CONFLATED)
     private var closed = false
     private var generation = 0L
 
-    // Cached queue entries (for hydrating `itemsOmitted: true`) and full QueueWithSongs (for playback).
-    private val queueEntries = ConcurrentHashMap<String, List<SegnoQueueEntry>>()
+    // Version-keyed queue entries (for exact-version slim `itemsOmitted` hydration) and full QueueWithSongs.
+    private val queueEntries = ConcurrentHashMap<String, Pair<Long, List<SegnoQueueEntry>>>()
     private val cachedQueues = ConcurrentHashMap<String, QueueWithSongs>()
     private val fetchingQueues = HashSet<String>()
 
     @Volatile var latestLive: LiveSnapshot? = null
         private set
 
-    // Deferred PlayNow while fetching queue songs so playback starts cleanly once songs arrive.
-    private data class PendingPlay(val queueId: String, val songId: String, var positionMs: Long)
+    // Signaled whenever a queue finishes installing into [player] so callers (e.g. Android Auto) can await it.
+    private val installedQueueFlow = MutableStateFlow<Pair<String, Long>?>(null)
+    private var installSeq = 0L
+
+    // Deferred PlayNow while waiting for player attachment or queue songs fetch.
+    private data class PendingPlay(
+        val queueId: String,
+        val songId: String,
+        val entryId: String?,
+        val targetIndex: Int,
+        var positionMs: Long,
+    )
     private var pendingPlay: PendingPlay? = null
+
+    // Tracks confirmed gapless auto-advance or missing-song jump reconciliation so only those suppress redundant reloads.
+    private var gaplessAutoAdvancedTo: Pair<Int?, String>? = null
+    private var reconciledInstall: Pair<Int?, String>? = null
 
     // Serialized HTTP mutation queues (POST /live/command + latest-wins PATCH /live/playback).
     private data class QueuedCommand(
         val bodyJson: String,
-        val isPause: Boolean,
+        val drainsPatchFirst: Boolean,
         val once: Boolean,
         val deferred: CompletableDeferred<Outcome>?,
     )
@@ -87,15 +112,10 @@ class ConnectMachine(
     // Tracks last observed player advance/finish counts so we emit `EngineTrackEnded` exactly once.
     private var lastAdvances = 0L
     private var lastFinished = false
-    private var lastObservedSongId: String? = null
 
     init {
         val entropy = ByteArray(16).also { SecureRandom().nextBytes(it) }
         handle = MachineHandle(deviceId, policy, entropy)
-        outboxStorage?.load()?.takeIf { it.isNotBlank() }?.let { saved ->
-            runCatching { handle.restoreOutbox(saved) }
-                .onFailure { log("restoreOutbox ignored: ${it.javaClass.simpleName}") }
-        }
     }
 
     /** Attaches or detaches the playback service's [HolderPlayer]. */
@@ -107,18 +127,47 @@ class ConnectMachine(
             val initial = p.state.value
             lastAdvances = initial.advances
             lastFinished = initial.finished
-            lastObservedSongId = initial.songId
             playerObserverJob = scope.launch {
                 p.state.collect { st -> onPlayerState(st) }
+            }
+            // Fulfill any PlayNow that arrived before the service attached its player.
+            scope.launch {
+                mutex.withLock {
+                    if (closed) return@withLock
+                    val pending = pendingPlay ?: return@withLock
+                    if (!handle.isOnlineActive() && !handle.isOfflineLocal()) {
+                        pendingPlay = null
+                        return@withLock
+                    }
+                    tryFulfillPendingPlay(generation, p, pending)
+                }
             }
         }
     }
 
-    /** Starts the state machine (emits initial WS/fetch effects). */
+    /** Starts the state machine: restores outbox off Main, starts ordered writer, then emits initial WS/fetch effects. */
     fun start() {
+        val storage = outboxStorage
+        if (storage != null && outboxWriterJob == null) {
+            outboxWriterJob = scope.launch(ioDispatcher) {
+                for (playsJson in outboxChannel) {
+                    runCatching { storage.save(playsJson) }
+                        .onFailure { log("persist outbox failed: ${it.javaClass.simpleName}") }
+                }
+            }
+        }
         scope.launch {
             mutex.withLock {
                 if (closed) return@withLock
+                if (storage != null) {
+                    val saved = withContext(ioDispatcher) {
+                        runCatching { storage.load() }.getOrNull()
+                    }
+                    saved?.takeIf { it.isNotBlank() }?.let { jsonText ->
+                        runCatching { handle.restoreOutbox(jsonText) }
+                            .onFailure { log("restoreOutbox ignored: ${it.javaClass.simpleName}") }
+                    }
+                }
                 val effects = handle.start(nowMono(), nowWall())
                 runEffects(effects)
             }
@@ -133,7 +182,10 @@ class ConnectMachine(
                 closed = true
                 generation++
                 wakeJob?.cancel()
+                queueFetchRetryJob?.cancel()
                 playerObserverJob?.cancel()
+                outboxChannel.close()
+                outboxWriterJob?.cancel()
                 pendingPlay = null
                 cancelQueuedCommands()
                 handle.close()
@@ -145,14 +197,26 @@ class ConnectMachine(
     fun isOfflineLocal(): Boolean = !closed && runCatching { handle.isOfflineLocal() }.getOrDefault(false)
     fun outputInhibited(): Boolean = !closed && runCatching { handle.outputInhibited() }.getOrDefault(false)
 
-    fun cachedEntriesFor(queueId: String): List<SegnoQueueEntry>? = queueEntries[queueId]
+    fun currentInstallSeq(): Long = installedQueueFlow.value?.second ?: 0L
+
+    /** Awaits installation of [queueId] into the attached player after [afterSeq] within [timeoutMs]. */
+    suspend fun awaitInstalled(queueId: String, afterSeq: Long, timeoutMs: Long = 5_000L): Boolean {
+        val current = installedQueueFlow.value
+        if (current != null && current.first == queueId && current.second > afterSeq) return true
+        return withTimeoutOrNull(timeoutMs.coerceAtLeast(1L)) {
+            installedQueueFlow.first { it != null && it.first == queueId && it.second > afterSeq }
+        } != null
+    }
+
+    fun cachedEntriesFor(queueId: String): List<SegnoQueueEntry>? = queueEntries[queueId]?.second
     fun cachedQueueFor(queueId: String): QueueWithSongs? = cachedQueues[queueId]
 
-    /** Delivers a host [FfiEvent] to `segno-core`. */
-    fun dispatch(event: FfiEvent) {
+    /** Delivers a host [FfiEvent] to `segno-core`, syncing live position first when appropriate. */
+    fun dispatch(event: FfiEvent, syncPositionFirst: Boolean = false) {
         scope.launch {
             mutex.withLock {
                 if (closed) return@withLock
+                if (syncPositionFirst) syncPositionLocked()
                 val effects = handle.handle(nowMono(), nowWall(), event)
                 runEffects(effects)
             }
@@ -160,12 +224,12 @@ class ConnectMachine(
     }
 
     fun foreground(visible: Boolean) = dispatch(FfiEvent.Foreground(visible))
-    fun wsConnected() = dispatch(FfiEvent.WsConnected)
-    fun wsDisconnected(explicitQuit: Boolean = false) = dispatch(FfiEvent.WsDisconnected(explicitQuit))
-    fun wsFrame(envelopeJson: String) = dispatch(FfiEvent.WsFrame(envelopeJson))
-    fun networkUp() = dispatch(FfiEvent.NetworkUp)
+    fun wsConnected() = dispatch(FfiEvent.WsConnected, syncPositionFirst = true)
+    fun wsDisconnected(explicitQuit: Boolean = false) = dispatch(FfiEvent.WsDisconnected(explicitQuit), syncPositionFirst = true)
+    fun wsFrame(envelopeJson: String) = dispatch(FfiEvent.WsFrame(envelopeJson), syncPositionFirst = true)
+    fun networkUp() = dispatch(FfiEvent.NetworkUp, syncPositionFirst = true)
     fun slept() = dispatch(FfiEvent.Slept)
-    fun pauseHere() = dispatch(FfiEvent.PauseHere)
+    fun pauseHere() = dispatch(FfiEvent.PauseHere, syncPositionFirst = true)
     fun signOut() = dispatch(FfiEvent.SignOut)
 
     /**
@@ -176,6 +240,8 @@ class ConnectMachine(
         val deferred = CompletableDeferred<Outcome>()
         mutex.withLock {
             if (closed) return Outcome.Failed(0, "closed")
+            // Sample live position before position-dependent commands (Previous, Pause, Transfer, etc.).
+            syncPositionLocked()
             val effects = try {
                 handle.press(nowMono(), nowWall(), bodyJson)
             } catch (e: FfiException) {
@@ -199,18 +265,35 @@ class ConnectMachine(
         dispatch(FfiEvent.EnginePosition(positionMs.coerceAtLeast(0).toULong()))
     }
 
+    /** Feeds the live audio engine position into `segno-core` while holding [mutex]. */
+    private fun syncPositionLocked() {
+        val p = player ?: return
+        if (!handle.isOnlineActive() && !handle.isOfflineLocal()) return
+        if (!p.state.value.playing) return
+        val pos = p.positionMs().coerceAtLeast(0L).toULong()
+        val effects = handle.handle(nowMono(), nowWall(), FfiEvent.EnginePosition(pos))
+        runEffects(effects)
+    }
+
     private suspend fun onPlayerState(st: HolderPlayerState) {
         val advanced = st.advances > lastAdvances
         val justFinished = st.finished && !lastFinished
         lastAdvances = st.advances
         lastFinished = st.finished
-        lastObservedSongId = st.songId
         if (!isOnlineActive() && !isOfflineLocal()) return
         if (advanced || justFinished) {
             mutex.withLock {
                 if (closed) return@withLock
-                val effects = handle.handle(nowMono(), nowWall(), FfiEvent.EngineTrackEnded)
-                runEffects(effects)
+                // Only a natural gapless advance into the next track should suppress reloading in PlayNow.
+                gaplessAutoAdvancedTo = if (advanced && !justFinished && st.songId != null) {
+                    st.index to st.songId
+                } else null
+                try {
+                    val effects = handle.handle(nowMono(), nowWall(), FfiEvent.EngineTrackEnded)
+                    runEffects(effects)
+                } finally {
+                    gaplessAutoAdvancedTo = null
+                }
             }
         } else if (st.playing) {
             mutex.withLock {
@@ -238,11 +321,10 @@ class ConnectMachine(
                 is FfiEffect.FetchQueue -> launchFetchQueue(gen, effect.queueId)
                 is FfiEffect.SendCommand -> {
                     val staged = stagedCallers.removeFirstOrNull()
-                    val isPause = isPauseCommand(effect.bodyJson)
                     cmdQueue.addLast(
                         QueuedCommand(
                             bodyJson = effect.bodyJson,
-                            isPause = isPause,
+                            drainsPatchFirst = drainsPatchBeforeCommand(effect.bodyJson),
                             once = staged?.first ?: false,
                             deferred = staged?.second,
                         )
@@ -255,12 +337,8 @@ class ConnectMachine(
                 }
                 is FfiEffect.UploadPlays -> launchUploadPlays(gen, effect.uploadId, effect.bodyJson)
                 is FfiEffect.PersistOutbox -> {
-                    val storage = outboxStorage
-                    if (storage != null) {
-                        scope.launch(Dispatchers.IO) {
-                            runCatching { storage.save(effect.playsJson) }
-                                .onFailure { log("persist outbox failed: ${it.javaClass.simpleName}") }
-                        }
+                    if (outboxStorage != null) {
+                        outboxChannel.trySend(effect.playsJson)
                     }
                 }
                 is FfiEffect.Engine -> applyEngineCommand(gen, effect.command)
@@ -280,54 +358,109 @@ class ConnectMachine(
         val raw = runCatching { LiveCommands.json.decodeFromString(LiveSnapshot.serializer(), liveJson) }.getOrNull()
             ?: return
         val q = raw.queue
+        var needsFetch = false
         val hydratedQueue = if (q != null) {
             if (q.entries != null) {
-                queueEntries[q.id] = q.entries
+                queueEntries[q.id] = q.itemsVersion to q.entries
+                q.hydrate(q.entries)
+            } else {
+                // Only hydrate slim `itemsOmitted` snapshots when our cached entries match `itemsVersion` exactly.
+                val matching = queueEntries[q.id]?.takeIf { it.first == q.itemsVersion }?.second
+                if (matching != null) {
+                    q.hydrate(matching)
+                } else {
+                    if (q.itemsOmitted) needsFetch = true
+                    q.hydrate(null)
+                }
             }
-            q.hydrate(queueEntries[q.id])
         } else null
         val hydrated = raw.copy(queue = hydratedQueue)
         latestLive = hydrated
         store.apply(LiveInput.Updated(hydrated, monotonicMs()))
         onLiveChanged(hydrated)
 
-        // Follow repeat mode & queue list updates while actively playing this queue locally.
-        val p = player
-        if (p != null && hydratedQueue != null && handle.isOnlineActive()) {
-            p.followRepeat(hydratedQueue.repeat)
-            val cached = cachedQueues[hydratedQueue.id]
-            if (cached != null && cached.queue.itemsVersion < hydratedQueue.itemsVersion) {
+        if (hydratedQueue != null) {
+            if (needsFetch) {
                 launchFetchQueue(gen, hydratedQueue.id)
+            }
+            val p = player
+            if (p != null && handle.isOnlineActive()) {
+                p.followRepeat(hydratedQueue.repeat)
+                val cached = cachedQueues[hydratedQueue.id]
+                if (cached != null && cached.queue.itemsVersion < hydratedQueue.itemsVersion) {
+                    launchFetchQueue(gen, hydratedQueue.id)
+                }
             }
         }
     }
 
+    private fun resolveTargetIndex(liveQueue: SegnoQueue, songId: String): Int {
+        val pb = liveQueue.playback
+        if (pb?.entryId != null) {
+            liveQueue.entries?.indexOfFirst { it.entryId == pb.entryId && it.songId == songId }
+                ?.takeIf { it >= 0 }
+                ?.let { return it }
+        }
+        if (pb != null && liveQueue.resolvedItems?.getOrNull(pb.index) == songId) {
+            return pb.index
+        }
+        return liveQueue.resolvedItems?.indexOfFirst { it == songId }?.takeIf { it >= 0 }
+            ?: liveQueue.resolvedIndex
+    }
+
     private fun applyEngineCommand(gen: Long, cmd: FfiEngineCommand) {
-        val p = player ?: return
+        val p = player
         when (cmd) {
             is FfiEngineCommand.PlayNow -> {
-                // Cancel any earlier deferred PlayNow so a superseded track never loads over this one.
+                queueFetchRetryJob?.cancel()
+                queueFetchRetryJob = null
+                queueFetchRetryAttempt = 0
                 pendingPlay = null
+
                 val posMs = cmd.positionMs.toLong()
-                val cur = p.state.value
-                // If the engine already gaplessly advanced to this exact song at 0 ms, keep playing seamlessly.
-                if (posMs == 0L && cur.playing && cur.songId == cmd.songId) {
-                    return
-                }
                 val liveQueue = latestLive?.queue
-                val queueId = liveQueue?.id
-                if (queueId != null) {
-                    val cached = cachedQueues[queueId]
-                    val targetIdx = liveQueue.resolvedItems?.indexOfFirst { it == cmd.songId }?.takeIf { it >= 0 }
-                        ?: liveQueue.resolvedIndex
-                    if (cached != null && cached.songs.containsKey(cmd.songId)) {
-                        val hydratedQ = liveQueue.hydrate(queueEntries[queueId])
-                        val qws = QueueWithSongs(hydratedQ, cached.songs)
-                        p.install(qws, targetIdx, posMs, play = true)
-                    } else {
-                        pendingPlay = PendingPlay(queueId, cmd.songId, posMs)
+                val queueId = liveQueue?.id ?: return
+                val targetIdx = resolveTargetIndex(liveQueue, cmd.songId)
+                val entryId = liveQueue.playback?.entryId?.takeIf { liveQueue.playback.songId == cmd.songId }
+
+                if (p == null) {
+                    // Retain the start request until the playback service attaches [HolderPlayer].
+                    pendingPlay = PendingPlay(queueId, cmd.songId, entryId, targetIdx, posMs)
+                    if (cachedQueues[queueId]?.songs?.containsKey(cmd.songId) != true) {
                         launchFetchQueue(gen, queueId)
                     }
+                    return
+                }
+
+                val cur = p.state.value
+                // Only suppress reloading on a confirmed gapless auto-advance or our own missing-song jump echo.
+                if (posMs == 0L && cur.playing && cur.songId == cmd.songId && cur.index == targetIdx) {
+                    if (gaplessAutoAdvancedTo == (targetIdx to cmd.songId)) {
+                        return
+                    }
+                    if (reconciledInstall == (targetIdx to cmd.songId)) {
+                        reconciledInstall = null
+                        return
+                    }
+                }
+                reconciledInstall = null
+
+                val cached = cachedQueues[queueId]
+                val hasExactEntries = liveQueue.entries != null ||
+                    queueEntries[queueId]?.first == liveQueue.itemsVersion
+                if (cached != null && hasExactEntries && cached.songs.containsKey(cmd.songId)) {
+                    // Same occurrence already loaded & playing (e.g. Previous at >3s): seek directly without rebuilding.
+                    if (cur.playing && cur.songId == cmd.songId && cur.index == targetIdx) {
+                        p.seek(posMs)
+                        installedQueueFlow.value = queueId to ++installSeq
+                    } else {
+                        val entries = liveQueue.entries ?: queueEntries[queueId]?.second
+                        val hydratedQ = liveQueue.hydrate(entries)
+                        installAndReconcile(gen, p, QueueWithSongs(hydratedQ, cached.songs), targetIdx, cmd.songId, posMs)
+                    }
+                } else {
+                    pendingPlay = PendingPlay(queueId, cmd.songId, entryId, targetIdx, posMs)
+                    launchFetchQueue(gen, queueId)
                 }
             }
             is FfiEngineCommand.Seek -> {
@@ -336,21 +469,98 @@ class ConnectMachine(
                 if (pending != null) {
                     pending.positionMs = posMs
                 } else {
-                    p.seek(posMs)
+                    p?.seek(posMs)
                 }
             }
             FfiEngineCommand.Stop -> {
                 pendingPlay = null
-                p.stop()
+                reconciledInstall = null
+                queueFetchRetryJob?.cancel()
+                queueFetchRetryJob = null
+                queueFetchRetryAttempt = 0
+                if (handle.isOfflineLocal()) {
+                    // Keep the local queue and cursor intact when paused offline.
+                    p?.pause()
+                } else {
+                    p?.stop()
+                }
             }
+        }
+    }
+
+    private fun tryFulfillPendingPlay(gen: Long, p: HolderPlayer, pending: PendingPlay) {
+        val cached = cachedQueues[pending.queueId]
+        val liveQueue = latestLive?.queue?.takeIf { it.id == pending.queueId }
+        val hasExactEntries = liveQueue == null || liveQueue.entries != null ||
+            queueEntries[pending.queueId]?.first == liveQueue.itemsVersion
+        if (cached != null && hasExactEntries) {
+            pendingPlay = null
+            val baseQ = if (liveQueue != null) {
+                liveQueue.hydrate(liveQueue.entries ?: queueEntries[pending.queueId]?.second)
+            } else {
+                cached.queue
+            }
+            val idx = resolvePendingIndex(baseQ, pending)
+            installAndReconcile(gen, p, QueueWithSongs(baseQ, cached.songs), idx, pending.songId, pending.positionMs)
+        } else {
+            launchFetchQueue(gen, pending.queueId)
+        }
+    }
+
+    private fun resolvePendingIndex(q: SegnoQueue, pending: PendingPlay): Int {
+        if (pending.entryId != null) {
+            q.entries?.indexOfFirst { it.entryId == pending.entryId }?.takeIf { it >= 0 }?.let { return it }
+        }
+        if (q.resolvedItems?.getOrNull(pending.targetIndex) == pending.songId) {
+            return pending.targetIndex
+        }
+        return q.resolvedItems?.indexOfFirst { it == pending.songId }?.takeIf { it >= 0 }
+            ?: q.resolvedIndex
+    }
+
+    private fun installAndReconcile(
+        gen: Long,
+        p: HolderPlayer,
+        qws: QueueWithSongs,
+        targetIdx: Int,
+        expectedSongId: String,
+        posMs: Long,
+    ) {
+        val installed = p.install(qws, targetIdx, posMs, play = true)
+        if (!installed) {
+            // No playable song exists locally in this queue: pause rather than heartbeating silence.
+            if (handle.isOnlineActive()) {
+                val effects = handle.press(nowMono(), nowWall(), """{"action":"pause"}""")
+                runEffects(effects)
+            }
+            return
+        }
+        installedQueueFlow.value = qws.queue.id to ++installSeq
+
+        // If a missing/unplayable song forced the player to skip ahead, reconcile Rust & server to the actual entry.
+        val actualIdx = p.state.value.index
+        val actualSongId = p.state.value.songId
+        if (actualIdx != null && actualSongId != null && actualSongId != expectedSongId && handle.isOnlineActive()) {
+            reconciledInstall = actualIdx to actualSongId
+            val actualEntryId = qws.queue.entryIdAt(actualIdx)
+            val jumpJson = buildJsonObject {
+                put("action", "jump")
+                actualEntryId?.let { put("entryId", it) }
+                put("index", actualIdx)
+                put("songId", actualSongId)
+                put("positionMs", 0)
+                put("targetHere", true)
+            }.toString()
+            val effects = handle.press(nowMono(), nowWall(), jumpJson)
+            runEffects(effects)
         }
     }
 
     private fun drainHttp() {
         if (cmdInFlight || patchInFlight || closed) return
         val gen = generation
-        // Never let a queued Pause overtake a coalesced Seek PATCH.
-        if (pendingPatch != null && cmdQueue.firstOrNull()?.isPause == true) {
+        // Never let Pause, Transfer, or queue-switching commands overtake a coalesced Seek PATCH.
+        if (pendingPatch != null && cmdQueue.firstOrNull()?.drainsPatchFirst == true) {
             sendPendingPatch(gen)
             return
         }
@@ -407,6 +617,7 @@ class ConnectMachine(
             val answer = runCatching { transport.get("live") }.getOrNull()
             mutex.withLock {
                 if (closed || gen != generation) return@withLock
+                syncPositionLocked()
                 val event = if (answer != null && answer.status in 200..299) {
                     FfiEvent.LiveFetched(answer.body, null)
                 } else {
@@ -428,23 +639,46 @@ class ConnectMachine(
                 val answer = fetched?.first
                 val qws = fetched?.second
                 if (qws != null) {
-                    val hydrated = qws.queue.hydrate(queueEntries[queueId])
-                    hydrated.entries?.let { queueEntries[queueId] = it }
+                    queueFetchRetryAttempt = 0
+                    queueFetchRetryJob?.cancel()
+                    queueFetchRetryJob = null
+
+                    val entries = qws.queue.entries
+                    val hydrated = qws.queue.hydrate(entries ?: queueEntries[queueId]?.takeIf { it.first == qws.queue.itemsVersion }?.second)
+                    hydrated.entries?.let { queueEntries[queueId] = hydrated.itemsVersion to it }
                     val updatedQws = QueueWithSongs(hydrated, qws.songs)
                     cachedQueues[queueId] = updatedQws
+
+                    // Republish freshly fetched entries into the live snapshot & LiveStore when matching.
+                    val curLive = latestLive
+                    val curQ = curLive?.queue
+                    if (curQ != null && curQ.id == queueId && hydrated.entries != null && hydrated.itemsVersion >= curQ.itemsVersion) {
+                        val mergedQueue = curQ.copy(
+                            itemsVersion = hydrated.itemsVersion,
+                            entries = hydrated.entries,
+                            itemsOmitted = false,
+                        ).hydrate(hydrated.entries)
+                        val updatedLive = curLive.copy(queue = mergedQueue)
+                        latestLive = updatedLive
+                        store.apply(LiveInput.Updated(updatedLive, monotonicMs()))
+                        onLiveChanged(updatedLive)
+                    }
+
                     // Flush deferred PlayNow if it was waiting on this queue's songs.
                     val pending = pendingPlay
-                    if (pending != null && pending.queueId == queueId) {
+                    val p = player
+                    if (pending != null && pending.queueId == queueId && p != null) {
                         pendingPlay = null
-                        val idx = hydrated.resolvedItems?.indexOfFirst { it == pending.songId }?.takeIf { it >= 0 }
-                            ?: hydrated.resolvedIndex
-                        player?.install(updatedQws, idx, pending.positionMs, play = true)
-                    } else if (handle.isOnlineActive() && latestLive?.queue?.id == queueId) {
-                        player?.adopt(updatedQws)
+                        val idx = resolvePendingIndex(hydrated, pending)
+                        installAndReconcile(gen, p, updatedQws, idx, pending.songId, pending.positionMs)
+                    } else if (handle.isOnlineActive() && latestLive?.queue?.id == queueId && p != null) {
+                        p.adopt(updatedQws)
                     }
-                } else if (pendingPlay?.queueId == queueId) {
-                    pendingPlay = null
+                } else if (pendingPlay?.queueId == queueId && handle.isOnlineActive()) {
+                    // Transient fetch failure while active: retain pendingPlay and retry with bounded backoff.
+                    scheduleQueueFetchRetry(gen, queueId)
                 }
+
                 val event = if (answer != null && answer.status in 200..299) {
                     FfiEvent.QueueFetched(queueId, answer.body, null)
                 } else {
@@ -452,6 +686,21 @@ class ConnectMachine(
                 }
                 val effects = handle.handle(nowMono(), nowWall(), event)
                 runEffects(effects)
+            }
+        }
+    }
+
+    private fun scheduleQueueFetchRetry(gen: Long, queueId: String) {
+        queueFetchRetryJob?.cancel()
+        val delayMs = (1_000L shl queueFetchRetryAttempt.coerceAtMost(4)).coerceAtMost(15_000L)
+        queueFetchRetryAttempt++
+        queueFetchRetryJob = scope.launch {
+            delay(delayMs)
+            mutex.withLock {
+                if (closed || gen != generation) return@withLock
+                if (pendingPlay?.queueId == queueId && handle.isOnlineActive()) {
+                    launchFetchQueue(gen, queueId)
+                }
             }
         }
     }
@@ -483,6 +732,8 @@ class ConnectMachine(
             delay(waitMs)
             mutex.withLock {
                 if (closed || gen != generation) return@withLock
+                // Sample live engine position right before Time fires so heartbeats never carry stale cursors.
+                syncPositionLocked()
                 val effects = handle.handle(nowMono(), nowWall(), FfiEvent.Time)
                 runEffects(effects)
             }
@@ -505,8 +756,10 @@ class ConnectMachine(
     private fun nowWall(): ULong = wallMs().coerceAtLeast(0L).toULong()
 
     companion object {
-        private fun isPauseCommand(bodyJson: String): Boolean =
-            runCatching { (LiveCommands.json.parseToJsonElement(bodyJson) as? JsonObject)?.str("action") == "pause" }
+        private val DRAIN_PATCH_FIRST = setOf("pause", "transfer", "switch", "load", "new_queue")
+
+        private fun drainsPatchBeforeCommand(bodyJson: String): Boolean =
+            runCatching { (LiveCommands.json.parseToJsonElement(bodyJson) as? JsonObject)?.str("action") in DRAIN_PATCH_FIRST }
                 .getOrDefault(false)
 
         private fun parseAcceptedIds(body: String): List<String>? {

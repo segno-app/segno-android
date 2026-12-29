@@ -20,20 +20,35 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: segno-android
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: segno-app/segno-client
+          path: segno-client
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 17
           cache: gradle
+          cache-dependency-path: segno-android/gradle/libs.versions.toml
+      - name: Build segno-core-ffi (host + arm64-v8a)
+        working-directory: segno-android
+        run: |
+          rustup target add aarch64-linux-android
+          cargo build --manifest-path ../segno-client/Cargo.toml -p segno-core-ffi
+          scripts/build-segno-core.sh
       # A test that hangs: after 15 minutes the log gets what its threads do, and the run fails.
-      - run: |
+      - working-directory: segno-android
+        run: |
           (sleep 900; for test in $(pgrep -f 'Gradle Test Executor' || true); do jstack "$test" || true; done
            pkill -f 'Gradle Test Executor' || true) >threads.txt 2>&1 &
           watchdog=$!
           trap 'pkill -P "$watchdog" 2>/dev/null || true; kill "$watchdog" 2>/dev/null || true' EXIT
-          ./gradlew --no-daemon assembleDebug :app:testDebugUnitTest :core:test :store:jvmTest
+          ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest :app:testDebugUnitTest :core:test :store:jvmTest
       - if: failure()
+        working-directory: segno-android
         run: test -s threads.txt && cat threads.txt || true
 
   tools:

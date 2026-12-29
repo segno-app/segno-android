@@ -88,7 +88,7 @@ class DjEditQaDeviceTest {
         val args = Bundle().apply { putString(StationCommands.ARG_STATION, "liked"); putString(StationCommands.ARG_NAME, "Liked") }
         onMain { player!!.sendCustomCommand(SessionCommand(START_STATION, Bundle.EMPTY), args) }
         waitFor("the phone plays Liked", 60_000) {
-            live().queue?.station == "liked" && live().queue?.lease?.deviceId == app.connect.deviceId && onMain { player!!.isPlaying }
+            live().queue?.station == "liked" && live().activePlayer?.deviceId == app.connect.deviceId && onMain { player!!.isPlaying }
         }
         val playing = current()
 

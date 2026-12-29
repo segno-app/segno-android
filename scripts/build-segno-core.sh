@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORE_REPO="${SEGNO_CLIENT_DIR:-$ROOT/../segno-client}"
-ANDROID_HOME="${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}"
+ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/homebrew/share/android-commandlinetools}}"
 
 if [[ ! -d "$CORE_REPO/segno-core-ffi" ]]; then
   echo "error: segno-client checkout not found at $CORE_REPO (set SEGNO_CLIENT_DIR)" >&2
@@ -14,9 +14,9 @@ fi
 echo "Building host segno-core-ffi (for JVM unit tests)..."
 cargo build --manifest-path "$CORE_REPO/Cargo.toml" -p segno-core-ffi
 
-NDK_DIR="$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
-if [[ -z "$NDK_DIR" ]]; then
-  echo "error: Android NDK not found under $ANDROID_HOME/ndk" >&2
+NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)}}"
+if [[ -z "$NDK_DIR" || ! -d "$NDK_DIR" ]]; then
+  echo "error: Android NDK not found (set ANDROID_NDK_HOME or install under $ANDROID_HOME/ndk)" >&2
   exit 1
 fi
 

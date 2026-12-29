@@ -34,4 +34,14 @@ tasks.withType<Test>().configureEach {
     if (nativeDir != null) {
         systemProperty("jna.library.path", nativeDir)
     }
+    doFirst {
+        val dir = nativeDir?.let(::File)
+        val lib = dir?.let { d -> listOf("libsegno_core_ffi.dylib", "libsegno_core_ffi.so", "segno_core_ffi.dll").firstOrNull { f -> File(d, f).isFile } }
+        if (lib == null) {
+            throw GradleException(
+                "Missing host segno-core-ffi native library for JVM tests. " +
+                    "Build it in ../segno-client (`cargo build -p segno-core-ffi`) or set SEGNO_CORE_LIB_DIR."
+            )
+        }
+    }
 }

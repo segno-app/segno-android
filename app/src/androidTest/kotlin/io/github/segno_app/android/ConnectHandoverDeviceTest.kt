@@ -321,7 +321,7 @@ class ConnectHandoverDeviceTest : ConnectDeviceTestBase() {
         val albumQueue = live().queue!!.id
         waitFor("the album queue finished and the phone released", 30_000) {
             val q = live().queue
-            q?.id == albumQueue && q.lease == null && q.state == "stopped" && !audio.isMusicActive
+            q?.id == albumQueue && live().activePlayer == null && q.state == "stopped" && !audio.isMusicActive
         }
         Thread.sleep(5_000)
         assertTrue("nothing plays", live().queue?.id == albumQueue && holder() == null && !audio.isMusicActive)

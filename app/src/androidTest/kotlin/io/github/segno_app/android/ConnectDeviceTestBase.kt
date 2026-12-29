@@ -75,7 +75,7 @@ abstract class ConnectDeviceTestBase {
 
     protected fun live(): LiveState = app.connect.store.state.value
     protected val me: String get() = app.connect.deviceId!!
-    protected fun holder(): String? = live().queue?.lease?.deviceId
+    protected fun holder(): String? = live().activePlayer?.deviceId
     protected fun p() = player!!
     protected val audio get() = context.getSystemService(AudioManager::class.java)
     /** The app's media notification (Media3's id 1001): a viewer has none (no lock-screen player either, spec §3). */

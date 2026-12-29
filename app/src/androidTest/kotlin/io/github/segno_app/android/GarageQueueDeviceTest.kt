@@ -314,7 +314,7 @@ class GarageQueueDeviceTest {
             server.goOnline()
             eventually("back online", 90_000) { app.reachability.state.value.link == Link.ONLINE }
             eventually("the hand-over", 30_000) { loads().isNotEmpty() }
-            eventually("this phone holds Segno's live queue", 30_000) { app.connect.store.state.value.queue?.lease?.deviceId == phone }
+            eventually("this phone holds Segno's live queue", 30_000) { app.connect.store.state.value.activePlayer?.deviceId == phone }
             Thread.sleep(3_000)
             report("9 handed over", "loads=${loads().map { it.body }}; ${describe()}")
             assertEquals("one hand-over load", 1, loads().size)

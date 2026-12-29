@@ -34,19 +34,72 @@ class ConnectPlayback(
     private var player: SegnoPlayer? = null
     private val resolved = ViewerSongs<io.github.segno_app.core.model.Song, MediaItem>()
     private val insertUndos = InsertUndos()
+    private val localAdvance = io.github.segno_app.core.playback.AdvanceTracker(controller.state.value)
+    private var lastLocalSong: Pair<String, Long>? = null
+    private var lastLocalFinished = false
+    @Volatile private var coldOfflineLocal = false
 
     fun attach(player: SegnoPlayer) {
         this.player = player
         host.attachPlayer(engine)
         host.queueReplaced = { insertUndos.clear() }
         host.resumePlay = { here -> resume(here) }
-        host.ownStart = { player.refreshLive() }
+        host.ownStart = {
+            coldOfflineLocal = true
+            player.refreshLive()
+        }
+
+        // Track cold offline-started local playback (when segno-core is Idle) so natural song completions
+        // are recorded to PlaysHost and reconnecting yields or hands over cleanly.
+        scope.launch {
+            controller.state.collect { st ->
+                val prevSong = lastLocalSong
+                val advanced = localAdvance.observe(st)
+                val justFinished = st.status == "Finished" && !lastLocalFinished
+                lastLocalFinished = st.status == "Finished"
+                lastLocalSong = st.currentEntry?.let { it.songId to it.durationMs }
+                if (!holding() && !offlineLocal()) {
+                    if (st.isPlaying) {
+                        coldOfflineLocal = true
+                    }
+                    if ((advanced || justFinished) && prevSong != null) {
+                        val now = System.currentTimeMillis()
+                        val dur = prevSong.second.coerceAtLeast(0L)
+                        app.plays.coordinator.onPlay(prevSong.first, dur, now - dur, now, null)
+                    }
+                } else {
+                    coldOfflineLocal = false
+                }
+            }
+        }
 
         scope.launch {
             host.store.state.collectLatest { s ->
                 val q = s.queue
                 if (q != null && resolved.stale(q.id, q.resolvedVersion)) resolve(q)
-                if (active() && !holding() && !controller.isPlaying && controller.releaseIdle()) {
+                if (s.connected && !s.stale && coldOfflineLocal && !holding() && !offlineLocal()) {
+                    coldOfflineLocal = false
+                    if (controller.isPlaying) {
+                        val ap = s.activePlayer
+                        val remotePlaying = ap != null && ap.deviceId != host.deviceId
+                        if (remotePlaying) {
+                            log("cold offline: yielding to ${ap.deviceName.ifBlank { "another device" }}")
+                            controller.clear()
+                        } else {
+                            val songIds = controller.queue.map { it.songId }
+                            val idx = controller.currentIndex ?: 0
+                            val pos = controller.positionMs.coerceAtLeast(0L)
+                            val c = host.commands
+                            if (songIds.isNotEmpty() && c != null) {
+                                log("cold offline: handing over local queue (${songIds.size} songs) at $idx @ ${pos}ms")
+                                scope.launch {
+                                    serial.withLock { bounded { c.loadSongs(songIds, idx, here = true, positionMs = pos) } }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (active() && !holding() && !offlineLocal() && !controller.isPlaying && controller.releaseIdle()) {
                     log("viewer: engine released")
                 }
                 player.refreshLive()
@@ -124,14 +177,23 @@ class ConnectPlayback(
 
     private val serial get() = host.serial
 
+    /** Car requests and explicit local taps while headphone-inhibited (when nobody else plays) target this device. */
+    private fun localIntentHere(): Boolean {
+        if (host.carRequest()) return true
+        if (!host.isOutputInhibited()) return false
+        val ap = host.store.state.value.activePlayer
+        return ap == null || ap.deviceId == host.deviceId
+    }
+
     fun send(action: LiveAction) {
         val c = host.commands ?: return
-        val here = host.carRequest()
+        val car = host.carRequest()
+        val here = localIntentHere()
         val liveQueue = host.store.state.value.queue
         val call: suspend () -> Outcome = when (action) {
             LiveAction.Play -> { { c.play(here) } }
             LiveAction.Pause -> {
-                if (here && !holding()) { log("viewer: car pause ignored"); return }
+                if (car && !holding()) { log("viewer: car pause ignored"); return }
                 { c.pause() }
             }
             LiveAction.Next -> { { c.next() } }
@@ -178,6 +240,7 @@ class ConnectPlayback(
                 LiveAction.Play -> if (playOwnQueue()) { log("play: no answer, playing local queue"); return@launch }
                 is LiveAction.Load -> action.offline?.let { start ->
                     log("load: no answer, playing locally")
+                    coldOfflineLocal = true
                     start()
                     player?.refreshLive()
                     return@launch
@@ -199,6 +262,7 @@ class ConnectPlayback(
         } else {
             if (controller.status == "Finished") controller.play(0) else controller.play()
         }
+        coldOfflineLocal = true
         player?.refreshLive()
         return true
     }
@@ -214,7 +278,7 @@ class ConnectPlayback(
     fun resume(here: Boolean) {
         scope.launch {
             val c = host.commands ?: return@launch
-            val targetHere = here || host.carRequest()
+            val targetHere = here || localIntentHere()
             app.tailscale.ensure()
             val o = serial.withLock {
                 val played = bounded { c.play(targetHere) }
@@ -247,7 +311,7 @@ class ConnectPlayback(
 
     suspend fun station(action: String, args: android.os.Bundle): io.github.segno_app.core.sync.StationResult {
         val c = host.commands ?: return io.github.segno_app.core.sync.StationResult.Unavailable
-        val here = host.carRequest()
+        val here = localIntentHere()
         return when (action) {
             io.github.segno_app.android.playback.START_STATION -> {
                 val id = args.getString(io.github.segno_app.android.playback.StationCommands.ARG_STATION)
@@ -289,7 +353,7 @@ class ConnectPlayback(
 
     suspend fun switch(queueId: String): Boolean {
         val c = host.commands ?: return false
-        val here = host.carRequest()
+        val here = localIntentHere()
         insertUndos.clear()
         val o = serial.withLock { bounded { c.switch(queueId, here = here) } }
         handleOutcome(o)

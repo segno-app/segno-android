@@ -62,14 +62,31 @@ class ContinueHolderStartTest {
         val player = EngineHolderPlayer(PlaybackController(engine), scope.backgroundScope) {
             QueueEntry(it.id, durationMs = 301_000, source = TrackSource.CachedFile("/cache/${it.id}"))
         }
+        val posts = mutableListOf<String>()
+        val patches = mutableListOf<String>()
+        val playsUploads = mutableListOf<String>()
+        var onPost: (String) -> SegnoClient.ConnectAnswer = { SegnoClient.ConnectAnswer(200, """{"liveRevision":11}""", null) }
         val transport = object : ConnectTransport {
             override suspend fun get(vararg segments: String) = SegnoClient.ConnectAnswer(200, """{"liveRevision":1,"serverTime":"2026-12-22T04:00:00.000Z","queue":null,"activePlayer":null,"devices":[]}""", null)
-            override suspend fun post(bodyJson: String, vararg segments: String, once: Boolean) = SegnoClient.ConnectAnswer(200, """{"liveRevision":11}""", null)
-            override suspend fun patch(bodyJson: String, vararg segments: String) = SegnoClient.ConnectAnswer(200, """{"liveRevision":11,"itemsVersion":5,"serverTime":"2026-12-22T04:00:05.000Z","expiresAt":"2026-12-22T04:01:15.000Z"}""", null)
+            override suspend fun post(bodyJson: String, vararg segments: String, once: Boolean): SegnoClient.ConnectAnswer {
+                posts.add(bodyJson)
+                return onPost(bodyJson)
+            }
+            override suspend fun patch(bodyJson: String, vararg segments: String): SegnoClient.ConnectAnswer {
+                patches.add(bodyJson)
+                return SegnoClient.ConnectAnswer(200, """{"liveRevision":11,"itemsVersion":5,"serverTime":"2026-12-22T04:00:05.000Z","expiresAt":"2026-12-22T04:01:15.000Z"}""", null)
+            }
             override suspend fun queueWithSongs(queueId: String) = SegnoClient.ConnectAnswer(200, """{"id":"q_1","itemsVersion":5,"entries":[${entriesJson()}],"state":"playing","version":5}""", null) to read()
-            override suspend fun plays(bodyJson: String) = SegnoClient.ConnectAnswer(200, """{"accepted":[],"rejected":[]}""", null)
+            override suspend fun plays(bodyJson: String): SegnoClient.ConnectAnswer {
+                playsUploads.add(bodyJson)
+                return SegnoClient.ConnectAnswer(200, """{"accepted":[],"rejected":[]}""", null)
+            }
         }
-        val machine = ConnectMachine("d_phone", scope.backgroundScope, transport, LiveStore(), monotonicMs = { 10_000L }, wallMs = { 1_766_376_000_000L })
+        val machine = ConnectMachine(
+            "d_phone", scope.backgroundScope, transport, LiveStore(),
+            ioDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(scope.testScheduler),
+            monotonicMs = { 10_000L }, wallMs = { 1_766_376_000_000L },
+        )
         val started get() = engine.loadCalls.last()
         init {
             machine.attachPlayer(player)
@@ -89,13 +106,23 @@ class ContinueHolderStartTest {
         rig.machine.close()
     }
 
-    @Test fun aMissingResumeSongStartsTheNextOneAtZero() = runTest {
+    @Test fun aMissingResumeSongStartsTheNextOneAtZeroAndReconcilesPlayAttribution() = runTest {
         val rig = Rig(this) { queue(2, 69_000, missing = setOf("so_2")) }
         runCurrent()
         rig.machine.wsFrame(liveEnvelope(2, 69_000))
         runCurrent()
         assertEquals("/cache/so_3", (rig.started.current.source as TrackSource.CachedFile).path)
         assertEquals(0L, rig.started.startPositionMs)
+        assertTrue("expected PATCH /live/playback reconciliation to so_3: ${rig.patches}",
+            rig.patches.any { it.contains(""""songId":"so_3"""") && it.contains(""""entryId":"e_3"""") })
+
+        // Finishing so_3 must credit so_3, NOT missing so_2!
+        rig.engine.finish()
+        runCurrent()
+        assertTrue("expected POST /plays upload", rig.playsUploads.isNotEmpty())
+        assertTrue("must credit so_3: ${rig.playsUploads}", rig.playsUploads.first().contains(""""songId":"so_3""""))
+        assertTrue("must not credit missing so_2: ${rig.playsUploads}", !rig.playsUploads.first().contains(""""songId":"so_2""""))
+        assertTrue("must not reuse so_2's playInstanceId pi_1: ${rig.playsUploads}", !rig.playsUploads.first().contains(""""playInstanceId":"pi_1""""))
         rig.machine.close()
     }
 }

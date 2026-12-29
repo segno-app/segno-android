@@ -116,6 +116,16 @@ android {
         if (nativeDir != null) {
             it.systemProperty("jna.library.path", nativeDir)
         }
+        it.doFirst {
+            val dir = nativeDir?.let(::File)
+            val lib = dir?.let { d -> listOf("libsegno_core_ffi.dylib", "libsegno_core_ffi.so", "segno_core_ffi.dll").firstOrNull { f -> File(d, f).isFile } }
+            if (lib == null) {
+                throw GradleException(
+                    "Missing host segno-core-ffi native library for JVM tests. " +
+                        "Build it in ../segno-client (`cargo build -p segno-core-ffi`) or set SEGNO_CORE_LIB_DIR."
+                )
+            }
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -162,6 +172,21 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4-accessibility")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
+
+// Fail loudly if the cross-compiled Android segno-core-ffi library has not been staged before packaging.
+val verifySegnoCoreNativeLib = tasks.register("verifySegnoCoreNativeLib") {
+    val soFile = file("src/main/jniLibs/arm64-v8a/libsegno_core_ffi.so")
+    doLast {
+        if (!soFile.isFile || soFile.length() == 0L) {
+            throw GradleException(
+                "Missing required native library ${soFile.path}. " +
+                    "Run scripts/build-segno-core.sh (requires ../segno-client, Rust aarch64-linux-android target, and Android NDK) before assembling the APK."
+            )
+        }
+    }
+}
+tasks.matching { it.name == "mergeDebugNativeLibs" || it.name == "mergeReleaseNativeLibs" || it.name == "mergeBenchmarkNativeLibs" }
+    .configureEach { dependsOn(verifySegnoCoreNativeLib) }
 
 // The JVM regression reads the generated release source, never the debug credentials.
 tasks.matching { it.name == "testDebugUnitTest" }.configureEach { dependsOn("generateReleaseBuildConfig") }

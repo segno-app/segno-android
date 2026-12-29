@@ -98,7 +98,7 @@ class ConnectOfflineDeviceTest : ConnectDeviceTestBase() {
         assertEquals("the live queue is the offline one", ids, live().queue?.items)
         waitFor("the bot sees this phone play", 10_000) {
             val seen = (bot("status") as JSONObject).getJSONObject("live")
-            seen.optString("holder") == live().queue?.lease?.deviceName && seen.optString("state") == "playing"
+            seen.optString("holder") == live().activePlayer?.deviceName && seen.optString("state") == "playing"
         }
         // The outbox is uploaded at reconnect; Segno drops a duplicate of the same play.
         waitFor("Segno counted each offline play once", 30_000) { ids.take(3).all { segnoPlayCount(it) == before.getValue(it) + 1 } }
@@ -141,7 +141,7 @@ class ConnectOfflineDeviceTest : ConnectDeviceTestBase() {
         }
         waitFor("the bot sees this phone play", 10_000) {
             val seen = (bot("status") as JSONObject).getJSONObject("live")
-            seen.optString("holder") == live().queue?.lease?.deviceName && seen.optString("state") == "playing"
+            seen.optString("holder") == live().activePlayer?.deviceName && seen.optString("state") == "playing"
         }
         onMain { p().pause() }
     }

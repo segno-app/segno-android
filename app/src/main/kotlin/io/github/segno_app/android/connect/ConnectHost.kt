@@ -177,6 +177,9 @@ class ConnectHost(private val app: SegnoApp, private val scope: CoroutineScope) 
         machine?.pauseHere()
     }
 
+    /** True while local playback is inhibited after a headphone disconnect. */
+    fun isOutputInhibited(): Boolean = machine?.outputInhibited() == true
+
     /** Explicit app quit: waits briefly for [release], then closes the WS with 4000 "quit". */
     fun quit(release: kotlinx.coroutines.Job?) {
         quitJob = scope.launch {
