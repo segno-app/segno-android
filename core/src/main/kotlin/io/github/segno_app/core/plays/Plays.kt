@@ -47,7 +47,12 @@ data class PendingPlay(
 
 /** §9.2 `200` answer. */
 @Serializable
-data class PlaysAnswer(val accepted: Int = 0, val duplicates: Int = 0, val rejected: List<Rejected> = emptyList()) {
+data class PlaysAnswer(
+    val accepted: Int = 0,
+    val duplicates: Int = 0,
+    val rejected: List<Rejected> = emptyList(),
+    val acceptedIds: Set<String>? = null,
+) {
     @Serializable data class Rejected(val playId: String, val code: String)
 }
 
@@ -189,10 +194,11 @@ object PlaysUpload {
             } catch (_: Exception) {
                 return Result.RetryLater
             }
-            val ids = batch.mapTo(HashSet()) { it.playId }
-            answered += ids
+            val batchIds = batch.mapTo(HashSet()) { it.playId }
+            val toRemove = answer.acceptedIds?.let { acc -> batchIds.filterTo(HashSet()) { it in acc } } ?: batchIds
+            answered += batchIds
             accepted += answer.accepted
-            store.remove(ids)
+            if (toRemove.isNotEmpty()) store.remove(toRemove)
         }
     }
 }

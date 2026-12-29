@@ -33,7 +33,15 @@ class SegnoPlaysClientTest {
             PendingPlay("8c1e0000-0000-4000-8000-000000000002", "acct", "so_2", playedAt + 1, 1_000, queueId = "q_7Hk2"),
             PendingPlay("p3", "acct", "so_gone", playedAt, 1),
         ))
-        assertEquals(PlaysAnswer(2, 0, listOf(PlaysAnswer.Rejected("p3", "unknown_song"))), answer)
+        assertEquals(
+            PlaysAnswer(
+                2,
+                0,
+                listOf(PlaysAnswer.Rejected("p3", "unknown_song")),
+                setOf("8c1e0000-0000-4000-8000-000000000001", "8c1e0000-0000-4000-8000-000000000002"),
+            ),
+            answer,
+        )
         val request = fake.requests.single { it.requestUrl!!.encodedPath == "/api/v1/plays" }
         assertEquals("POST", request.method)
         assertEquals("Bearer synthetic-device-token", request.getHeader("Authorization"))
@@ -63,6 +71,9 @@ class SegnoPlaysClientTest {
 
     @Test(timeout = 10_000) fun anAnswerWithoutTheOptionalMembersDecodes() = runBlocking {
         fake.routes["/api/v1/plays"] = { json("""{"accepted":["p1","p2"]}""") }
-        assertEquals(PlaysAnswer(accepted = 2), client.plays(now, listOf(PendingPlay("p1", "acct", "so_1", playedAt, 1))))
+        assertEquals(
+            PlaysAnswer(accepted = 2, acceptedIds = setOf("p1", "p2")),
+            client.plays(now, listOf(PendingPlay("p1", "acct", "so_1", playedAt, 1))),
+        )
     }
 }

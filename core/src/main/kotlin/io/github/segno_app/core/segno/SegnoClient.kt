@@ -350,8 +350,12 @@ class SegnoClient(
         val obj = try { json.parseToJsonElement(body) as? JsonObject } catch (_: Exception) { null }
             ?: throw SegnoError.Decoding()
         val acceptedField = obj["accepted"]
+        var acceptedIds: Set<String>? = null
         val accepted = when (acceptedField) {
-            is JsonArray -> acceptedField.size
+            is JsonArray -> {
+                acceptedIds = acceptedField.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.toSet()
+                acceptedIds.size
+            }
             is kotlinx.serialization.json.JsonPrimitive -> acceptedField.content.toIntOrNull() ?: throw SegnoError.Decoding()
             null -> 0
             else -> throw SegnoError.Decoding()
@@ -363,7 +367,7 @@ class SegnoClient(
             val code = ro.str("reason") ?: ro.str("code") ?: ""
             io.github.segno_app.core.plays.PlaysAnswer.Rejected(id, code)
         }
-        return io.github.segno_app.core.plays.PlaysAnswer(accepted, duplicates, rejected)
+        return io.github.segno_app.core.plays.PlaysAnswer(accepted, duplicates, rejected, acceptedIds)
     }
 
     private fun JsonObject.toBody(): RequestBody = toString().toRequestBody(JSON)
