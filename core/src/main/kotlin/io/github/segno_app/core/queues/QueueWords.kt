@@ -92,13 +92,12 @@ object QueueWords {
         albums.indexOfFirst { it.start + it.count > currentIndex }.takeIf { it >= 0 } ?: albums.lastIndex
 
     /**
-     * A2 / S5: the list's rows in the server's order (last played first, §7.2), DJ queues left out (§10.1). [deviceId] is
+     * A2 / S5: the list's rows in the server's order (last played first, §7.2), including DJ queues (§10.1). [deviceId] is
      * this device's Segno device id, [currentQueueId] the queue the player shows, [playingHere] the player plays it,
      * [online] false for S5. [lastPlayer]: the live view's (§7.9.3), for the current (live) queue's row.
      */
     fun rows(snapshot: QueueList.Snapshot, deviceId: String, currentQueueId: String?, playingHere: Boolean, online: Boolean,
         nowMs: Long, lastPlayer: LastPlayer? = null, activePlayer: ActivePlayer? = null): List<QueueRow> = snapshot.queues
-        .filter { it.station.isNullOrEmpty() }
         .map { row(it, deviceId, currentQueueId, playingHere, online, snapshot.serverTimeMs, nowMs, lastPlayer, activePlayer) }
 
     private fun row(q: SegnoQueue, deviceId: String, currentQueueId: String?, playingHere: Boolean, online: Boolean,
@@ -127,10 +126,11 @@ object QueueWords {
     }
 
     /**
-     * A playlist's queue (`playlistId`): its name, the playlist's (BP-Q-04). Any other: the album it resumes in (a run of
-     * one song: that song's title), else "Queue" (never its name, §7.9.15).
+     * A DJ queue (`station`): "<name> DJ". A playlist's queue (`playlistId`): its name, the playlist's (BP-Q-04).
+     * Any other: the album it resumes in (a run of one song: that song's title), else "Queue".
      */
     private fun title(q: SegnoQueue): String {
+        if (!q.station.isNullOrEmpty()) q.name.trim().takeIf { it.isNotEmpty() }?.let { return "$it DJ" }
         if (!q.playlistId.isNullOrEmpty()) q.name.trim().takeIf { it.isNotEmpty() }?.let { return it }
         val albums = albumRuns(q.runs.orEmpty())
         val run = albums.getOrNull(resumeAt(albums, q.resolvedIndex)) ?: return "Queue"

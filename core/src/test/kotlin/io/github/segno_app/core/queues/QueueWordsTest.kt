@@ -258,11 +258,13 @@ class QueueWordsTest {
         assertEquals(listOf("Setlist", "Album a1", "Album a1"), rowsOf(snapshot, current = null).map { it.title })
     }
 
-    /** §10.1: a DJ queue is not a row, even when a read carries it in the list (`station=all`). */
-    @Test fun aDjQueueIsNotListed() {
-        val station = queue("st", 20, mac(), 20 * MIN, station = "liked")
+    /** §10.1: a DJ queue appears in the Queues list titled with its DJ station name. */
+    @Test fun aDjQueueIsListedWithItsStationName() {
+        val station = queue("st", 20, mac(), 20 * MIN, station = "liked").copy(name = "Liked")
         val snapshot = QueueList.Snapshot(listOf(queue("velvet", 48, mac(), 2 * HOUR), station), NOW)
-        assertEquals(listOf("velvet"), rowsOf(snapshot, current = null).map { it.queueId })
+        val rows = rowsOf(snapshot, current = null)
+        assertEquals(listOf("velvet", "st"), rows.map { it.queueId })
+        assertEquals("Liked DJ", rows[1].title)
     }
 
     // ---- offline (S5) ----
