@@ -93,7 +93,10 @@ internal class FakeSegnoApi(
             // One step under the queues' lock (pushes take it too): registered, `hello`, then the live view.
             queues.opened(device, "Synthetic phone") { view ->
                 sockets[webSocket] = device
-                webSocket.send(frame("hello", """{"heartbeatMs":25000}"""))
+                val revision = Regex(""""liveRevision":(\d+)""").find(view)?.groupValues?.get(1) ?: "1"
+                // Connect v2 hello: {serverId, boot, serverTime, deviceId, heartbeatMs, liveRevision, resumed}.
+                webSocket.send(frame("hello", """{"serverId":"$serverId","boot":1,"serverTime":"2026-11-08T10:15:30.123Z","deviceId":"$device",
+                    "heartbeatMs":25000,"liveRevision":$revision,"resumed":false}"""))
                 webSocket.send(frame("live.updated", view))
             }
         }
@@ -173,7 +176,7 @@ internal class FakeSegnoApi(
         return when (path) {
             "auth/logout" -> { tokens.remove(token); MockResponse().setResponseCode(204) }
             "server" -> json("""{"id":"$serverId","name":"Synthetic","software":{"name":"segno","version":"synthetic"},
-                "apiVersions":[1],"features":{"changes":1,"letters":1,"playlists":1,"ratings":1,"playlistEdit":1${media.serverFeatures()}${queues.serverFeatures()}}${media.serverBlocks()}${queues.serverBlocks()},"connect":{"resultTimeoutMs":6000},"scanning":false,
+                "apiVersions":[2],"features":{"changes":1,"letters":1,"playlists":1,"ratings":1,"playlistEdit":1${media.serverFeatures()}${queues.serverFeatures()}}${media.serverBlocks()}${queues.serverBlocks()},"connect":{"resultTimeoutMs":6000},"scanning":false,
                 "limits":{"pageSize":500,"batchIds":500${media.playsPerUpload?.let { ""","playsPerUpload":$it""" } ?: ""}}}""")
             // §3.2: the calling device, the token's own (as Segno 5c24552 answers).
             "me" -> json("""{"id":"$userId","name":"$username","isAdmin":false,"libraries":[$LIBRARY],

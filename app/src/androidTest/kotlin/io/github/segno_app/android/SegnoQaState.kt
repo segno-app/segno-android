@@ -643,11 +643,11 @@ class SegnoQaState(
         /** With no player online there is nothing to pause: `409 no_player` is fine. */
         fun pause() = command(JSONObject().put("action", "pause"), noPlayerOk = true)
 
-        /** 202; with [noPlayerOk] also `409 no_player`, which still made the queue live (§7.9.7). */
+        /** 200 { live } (applied) or 202 (forwarded to the active player); with [noPlayerOk] also `409 no_player`, which still made the queue live (§7.9.7). */
         fun command(command: JSONObject, noPlayerOk: Boolean = false) {
             val (code, body) = call("POST", "/api/v1/live/command", command)
             val noPlayer = code == 409 && body?.optString("code") == "no_player"
-            if (code != 202 && !(noPlayerOk && noPlayer)) throw QaProblem("QA-Segno ${command.optString("action")} answered $code")
+            if (code != 200 && code != 202 && !(noPlayerOk && noPlayer)) throw QaProblem("QA-Segno ${command.optString("action")} answered $code")
         }
 
         private fun call(method: String, path: String, body: JSONObject? = null): Pair<Int, JSONObject?> {

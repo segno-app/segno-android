@@ -267,8 +267,8 @@ class Aa3StartQueueDeviceTest {
             fun macLoads(name: String, vararg songs: String): String {
                 val body = org.json.JSONObject().put("action", "load").put("name", name).put("songIds", org.json.JSONArray(songs.toList())).toString()
                 val answer = server.segnoQueues.handle("mac-1", "Mac", "POST", "live/command", emptyMap(), emptyMap(), body)
-                assertEquals("the Mac's load: ${answer.body}", 202, answer.status)
-                return org.json.JSONObject(answer.body).getString("queueId")
+                assertEquals("the Mac's load: ${answer.body}", 200, answer.status) // Connect v2: 200 { live }
+                return org.json.JSONObject(answer.body).getJSONObject("live").getString("liveQueueId")
             }
             val idle = macLoads("Idle queue", "track-1", "track-2")
             // The Mac's second load is the live queue it holds; the first is left without a lease.
