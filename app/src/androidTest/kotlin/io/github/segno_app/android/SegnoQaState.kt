@@ -537,9 +537,9 @@ class SegnoQaState(
             val last = body.optJSONObject("lastPlayer")
             val q = body.optJSONObject("queue")
             val queue = q?.let {
-                val position = if (it.has("positionMsAt") && !it.isNull("positionMsAt")) it.getLong("positionMsAt") else it.optLong("positionMs")
-                Queue(it.optString("id"), ids(it.optJSONArray("items")), it.optInt("currentIndex"), position,
-                    it.optString("state", "paused"), it.optJSONObject("lease")?.optString("deviceId"), last?.optString("deviceId"))
+                val playback = it.optJSONObject("playback")
+                Queue(it.optString("id"), ids(it.optJSONArray("entries")), playback?.optInt("index") ?: 0, playback?.optLong("positionMs") ?: 0,
+                    it.optString("state", "paused"), body.optJSONObject("activePlayer")?.optString("deviceId"), last?.optString("deviceId"))
             }
             val devices = body.optJSONArray("devices")
             val online = List(devices?.length() ?: 0) { devices!!.getJSONObject(it) }
@@ -563,7 +563,7 @@ class SegnoQaState(
             val (code, body) = call("GET", "/api/v1/queues/$TEST_QUEUE_ID")
             if (code == 404) return null
             if (code != 200 || body == null) throw QaProblem("QA-Segno GET test queue answered $code")
-            return TestQueue(ids(body.optJSONArray("items")), body.optLong("version"))
+            return TestQueue(ids(body.optJSONArray("entries")), body.optLong("itemsVersion"))
         }
 
         /**
@@ -587,26 +587,27 @@ class SegnoQaState(
          * songs as its guard (Segno answers 409 index_mismatch otherwise), then `append`.
          */
         fun replaceSongs(current: List<String>, songs: List<String>?) {
-            if (current.isNotEmpty()) edit(JSONObject().put("op", "remove").put("from", 0).put("count", current.size)
-                .put("songIds", JSONArray(current)))
-            if (!songs.isNullOrEmpty()) edit(JSONObject().put("op", "append").put("songIds", JSONArray(songs)))
+            val live = liveWithNoPlayer("replace songs")
+            if (live.queue?.queueId != TEST_QUEUE_ID || live.queue.items != current) throw QaProblem("test queue changed before edit")
+            val (_, body) = call("GET", "/api/v1/live")
+            val entries = body?.optJSONObject("queue")?.optJSONArray("entries")
+            val entryIds = List(entries?.length() ?: 0) { entries!!.getJSONObject(it).getString("entryId") }
+            if (entryIds.isNotEmpty()) edit(JSONObject().put("action", "edit_remove").put("entryIds", JSONArray(entryIds)))
+            if (!songs.isNullOrEmpty()) edit(JSONObject().put("action", "edit_insert").put("songIds", JSONArray(songs)))
         }
 
-        /**
-         * `POST /live/edit` (§7.9.6), which acts on whatever queue is live: only while [TEST_QUEUE_ID] is and no player is
-         * present (checked first), and its answer must name it. A 200 for another queue is reported (it would be a changed user queue).
-         */
         fun edit(edit: JSONObject) {
-            val op = edit.optString("op")
-            val live = liveWithNoPlayer("edit $op").queue?.queueId
-            if (live != TEST_QUEUE_ID) throw QaProblem("edit $op not sent: the live queue is ${live ?: "none"}, not the test queue")
-            val (code, answer) = call("POST", "/api/v1/live/edit", edit)
-            if (code != 200) throw QaProblem("QA-Segno edit $op answered $code")
-            val edited = answer?.optString("queueId")
-            if (edited != TEST_QUEUE_ID) throw QaProblem("QA-Segno edit $op went to ${edited ?: "no queue"}, not the test queue")
+            val action = if (edit.optString("op") == "append") "edit_insert" else edit.optString("action")
+            edit.remove("op")
+            edit.put("action", action)
+            if (liveWithNoPlayer("edit $action").queue?.queueId != TEST_QUEUE_ID) throw QaProblem("edit not sent: test queue is not live")
+            val (code, answer) = call("POST", "/api/v1/live/command", edit)
+            if (code != 200) throw QaProblem("QA-Segno edit $action answered $code")
+            if (answer?.optJSONObject("live")?.optJSONObject("queue")?.optString("id") != TEST_QUEUE_ID)
+                throw QaProblem("QA-Segno edit $action answered with another queue")
         }
 
-        private fun ids(array: JSONArray?) = List(array?.length() ?: 0) { array!!.getString(it) }
+        private fun ids(array: JSONArray?) = List(array?.length() ?: 0) { array!!.getJSONObject(it).getString("songId") }
 
         /** Continue Listening's album points: `GET /albums?sort=recent&progress=unfinished`, each item's `resume` (§4.5, §8; the
          *  now-playing album is in neither progress filter, so tracked albums are also read one by one). */

@@ -239,61 +239,6 @@ class GarageQueueDeviceTest {
     }
 
     /**
-     * T2: the old process played and died offline, so Segno still shows this phone playing (requests
-     * to the fake under the phone's id stand in for it: a real process death cannot be driven from inside one
-     * instrumentation run, and the service restart above keeps the session that sent its load). The new process starts
-     * offline, the app is opened, the server comes back: on first contact the phone hands the lease back, paused at the
-     * place Segno recorded, with `If-Match` the version of that first view; well before the lease could run out.
-     */
-    @Test(timeout = 300_000) fun aStalePlayingLeaseOfAnOldProcessIsHandedBackOnFirstContact() {
-        FakeSegnoServer().use { server ->
-            server.segnoQueues.leaseTtlMs = 600_000 // only the release can end it within this test
-            assertTrue(runBlocking { app.sessions.login(server.baseUrl, "synthetic", "synthetic-password") } == null)
-            val phone = (app.sessions.state.value as SessionState.Connected).session.deviceId!!
-            // The old process, the Connect way (the fake lists no `queues`, so `POST /queues` is 404): `load` here
-            // (play_here, the lease), then its holder's playing write at 500 ms. track-1 is ~2.08 s: by first contact (2 s
-            // offline and the reconnect later) Segno's extrapolated place is capped at its end, so 500 is the recorded one.
-            val segno = server.segnoQueues
-            val loaded = org.json.JSONObject(segno.handle(phone, "Synthetic phone", "POST", "live/command", emptyMap(), emptyMap(),
-                """{"action":"load","songIds":["track-1","track-2","track-3"],"index":0,"target":"here","commandId":"old-1"}""").body)
-            val id = loaded.getString("queueId")
-            val lease = mapOf("Segno-Lease" to loaded.getJSONObject("lease").getString("leaseId"))
-            assertEquals(200, segno.handle(phone, "Synthetic phone", "PATCH", "queues/$id/playback", emptyMap(), lease,
-                """{"kind":"state","state":"playing","positionMs":500}""").status)
-            val first = server.segnoQueues.queue(id)!!
-            assertEquals("playing", first.state)
-            assertEquals(500L, first.positionMs)
-            server.goOffline()
-            val before = server.segnoQueues.requestsOf(phone).size
-            fun releases() = server.segnoQueues.requestsOf(phone).drop(before)
-                .filter { it.method == "PATCH" && it.path == "queues/$id/playback" && org.json.JSONObject(it.body).optBoolean("release") }
-
-            connect()
-            eventually("playback service") { core != null }
-            context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            Thread.sleep(2_000)
-            assertTrue("nothing released while offline", releases().isEmpty())
-            server.goOnline()
-            eventually("first contact", 90_000) { app.connect.store.state.value.let { it.connected && !it.catchingUp } }
-            val contactAt = SystemClock.elapsedRealtime()
-            eventually("the stale lease handed back", 10_000) { server.segnoQueues.queue(id)!!.leaseId == null }
-            report("10 stale lease", "released ${SystemClock.elapsedRealtime() - contactAt} ms after first contact; ${releases()}")
-
-            val release = releases().single()
-            assertEquals(200, release.status)
-            assertEquals("If-Match: the version of the first fresh view", "\"${first.version}\"", release.headers["If-Match"])
-            val body = org.json.JSONObject(release.body)
-            assertEquals("state", body.getString("kind"))
-            assertEquals("paused", body.getString("state"))
-            assertEquals("the place Segno recorded, not the extrapolated one", 500L, body.getLong("positionMs"))
-            val after = server.segnoQueues.queue(id)!!
-            assertEquals("paused", after.state)
-            assertEquals(500L, after.positionMs)
-            assertTrue("nothing plays here (${describe()})", main { core?.isPlaying != true })
-        }
-    }
-
-    /**
      * Restart while offline: the local copy is restored at the service start and plays. The server comes back
      * while it plays: the phone hands it over, one `load` with its songs, its song (g5) and position,
      * then holds Segno's live queue.

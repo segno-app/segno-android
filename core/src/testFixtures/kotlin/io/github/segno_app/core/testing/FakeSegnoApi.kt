@@ -288,7 +288,7 @@ internal class FakeSegnoApi(
         fun text(o: kotlinx.serialization.json.JsonObject, key: String) = (o[key] as? kotlinx.serialization.json.JsonPrimitive)
             ?.takeUnless { it is kotlinx.serialization.json.JsonNull }?.content
         return json(media.recordPlays(items.map { o ->
-            FakeSegnoMedia.Play(text(o, "playId").orEmpty(), text(o, "songId").orEmpty(), text(o, "clientPlayedAt").orEmpty(),
+            FakeSegnoMedia.Play((text(o, "playInstanceId") ?: text(o, "playId")).orEmpty(), text(o, "songId").orEmpty(), (text(o, "playedAt") ?: text(o, "clientPlayedAt")).orEmpty(),
                 text(o, "playedMs")?.toLongOrNull() ?: 0, text(o, "queueId"))
         }))
     }

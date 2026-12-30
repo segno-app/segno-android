@@ -103,10 +103,19 @@ class DjEditQaDeviceTest {
         val playingAlbum = albums[q.currentIndex]
         val coming = albums.indices.filter { it > q.currentIndex && albums[it] != playingAlbum }
         assertTrue("a coming album to remove: $albums", coming.isNotEmpty())
-        val (removed, removeAnswer) = other("POST", "/live/edit", JSONObject().put("op", "remove").put("indices", JSONArray(coming)))
+        // Read stable entry IDs from the authoritative live snapshot; indices are not edit identifiers in Connect v2.
+        val (liveStatus, liveAnswer) = other("GET", "/live")
+        assertEquals("read live queue", 200, liveStatus)
+        val liveQueue = liveAnswer!!.getJSONObject("queue")
+        assertEquals("the same live queue", q.id, liveQueue.getString("id"))
+        val entries = liveQueue.getJSONArray("entries")
+        assertEquals("the queue has not changed", q.items, (0 until entries.length()).map { entries.getJSONObject(it).getString("songId") })
+        val entryIds = JSONArray(coming.map { entries.getJSONObject(it).getString("entryId") })
+        val (removed, removeAnswer) = other("POST", "/live/command", JSONObject().put("action", "edit_remove").put("entryIds", entryIds)
+            .put("baseItemsVersion", liveQueue.getLong("itemsVersion")))
         assertEquals("remove the coming album: $removeAnswer", 200, removed)
         val song = q.items!![coming.first()]
-        val (next, _) = other("POST", "/live/edit", JSONObject().put("op", "playNext").put("songIds", JSONArray(listOf(song))))
+        val (next, _) = other("POST", "/live/command", JSONObject().put("action", "edit_insert").put("at", "next").put("songIds", JSONArray(listOf(song))))
         assertEquals("Play Next from the other device", 200, next)
 
         // The phone keeps the song and the DJ, and shows Segno's list.

@@ -12,6 +12,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -60,7 +61,7 @@ class FakeAccountsTest {
         FakeSegnoServer().use { server ->
             val token = account(server).token
             val body = """{"clientNow":"2026-11-20T10:00:00.000Z","plays":[
-                {"playId":"00000000-0000-4000-8000-000000000001","songId":"track-1","clientPlayedAt":"2026-11-20T09:58:00.000Z","playedMs":2080},
+                {"playInstanceId":"00000000-0000-4000-8000-000000000001","songId":"track-1","clientPlayedAt":"2026-11-20T09:58:00.000Z","playedMs":2080},
                 {"playId":"00000000-0000-4000-8000-000000000002","songId":"track-2","clientPlayedAt":"2026-11-20T09:59:00.000Z","playedMs":2000}]}"""
             fun post(): Pair<Int, String> = http.newCall(Request.Builder().url(server.baseUrl + "api/v1/plays")
                 .header("Authorization", "Bearer $token").post(body.toRequestBody("application/json".toMediaType())).build())
@@ -68,11 +69,12 @@ class FakeAccountsTest {
             val (status, first) = post()
             assertEquals(first, 200, status)
             val answer = Json.parseToJsonElement(first).jsonObject
-            assertEquals(2, answer["accepted"]!!.jsonPrimitive.int)
-            assertEquals(0, answer["duplicates"]!!.jsonPrimitive.int)
+            val accepted = answer["accepted"].toString()
+            assertTrue(accepted.contains("00000000-0000-4000-8000-000000000001"))
+            assertTrue(accepted.contains("00000000-0000-4000-8000-000000000002"))
             val replay = Json.parseToJsonElement(post().second).jsonObject
-            assertEquals("a replayed batch counts as duplicates", 0, replay["accepted"]!!.jsonPrimitive.int)
-            assertEquals(2, replay["duplicates"]!!.jsonPrimitive.int)
+            assertEquals("replayed ids are acknowledged", answer["accepted"], replay["accepted"])
+            assertEquals(2, server.segnoMedia.acceptedPlayIds.size)
         }
     }
 }

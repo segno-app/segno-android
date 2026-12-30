@@ -135,17 +135,18 @@ class FakeSegnoMedia {
     internal fun recordPlays(items: List<Play>): String = synchronized(playIds) {
         var accepted = 0; var duplicates = 0
         val rejected = mutableListOf<String>()
+        val acknowledged = mutableListOf<String>()
         for (play in items) {
             when {
                 play.playId.isEmpty() -> rejected += """{"playId":"","code":"invalid"}"""
-                play.playId in playIds -> duplicates++
+                play.playId in playIds -> { duplicates++; acknowledged += play.playId }
                 !knownSong(play.songId) -> rejected += """{"playId":"${play.playId}","code":"unknown_song"}"""
-                else -> { playIds += play.playId; accepted++ }
+                else -> { playIds += play.playId; accepted++; acknowledged += play.playId }
             }
         }
         plays += items
         playUploads += PlayUpload(items.map { it.playId }, accepted, duplicates, rejected.size)
-        """{"accepted":$accepted,"duplicates":$duplicates,"rejected":[${rejected.joinToString(",")}]}"""
+        """{"accepted":[${acknowledged.joinToString(",") { kotlinx.serialization.json.JsonPrimitive(it).toString() }}]}"""
     }
 
     /** Plays accepted so far (each id once). */

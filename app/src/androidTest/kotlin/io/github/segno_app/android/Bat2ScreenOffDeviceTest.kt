@@ -104,13 +104,14 @@ class Bat2ScreenOffDeviceTest {
                 waitFor("current cover available at its track change", 10_000) { server.segnoMedia.coverRequests.any { it.startsWith("cv_bat2-3?") } }
                 waitFor("queue played out", 30_000) { !p.isPlaying && p.currentMediaItemIndex == 3 }
                 Thread.sleep(2_000)
-                // The holder's `track` write at each boundary names the new song: one per change, in order.
-                val tracks = server.segnoQueues.requests.filter { it.method == "PATCH" && it.path.endsWith("/playback") && it.body.contains("\"kind\":\"track\"") }
-                    .map { org.json.JSONObject(it.body).let { b -> b.optInt("currentIndex") to b.optString("songId") } }
-                val boundaries = (1..3).map { it to short[it] }
-                assertEquals("one track write per boundary, in order: $tracks", boundaries, tracks.filter { it in boundaries }.distinct())
+                // Connect v2 reports track boundaries through live playback and uploads completed plays separately.
+                val tracks = server.segnoQueues.requests.filter { it.method == "PATCH" && it.path == "live/playback" }
+                    .map { org.json.JSONObject(it.body).optInt("index", -1) }
+                val boundaries = (1..3).toList()
+                assertEquals("one playback write per boundary, in order: $tracks", boundaries, tracks.filter { it in boundaries }.distinct())
                 assertEquals("each boundary written once: $tracks", boundaries.size, tracks.count { it in boundaries })
-                assertEquals("no POST /plays online: Segno counts the plays from the track writes", emptyList<Any>(), server.segnoMedia.playUploads.toList())
+                waitFor("completed plays uploaded", 10_000) { server.segnoMedia.plays.map { it.songId }.containsAll(short) }
+                assertEquals("one play per completed song", short, server.segnoMedia.plays.distinctBy { it.playId }.map { it.songId }.filter { it in short })
                 val covers = server.segnoMedia.coverRequests.map { it.substringBefore('?') }.filter { it.startsWith("cv_bat2-") }
                 assertEquals("each cover fetched once: ${server.segnoMedia.coverRequests}", covers.distinct(), covers)
                 assertEquals("no waveform request with the screen off", fetchesBefore, BatteryLog.counterValues()[BatteryIds.WAVEFORM_FETCHES])
@@ -204,7 +205,7 @@ class Bat2ScreenOffDeviceTest {
                 assertEquals("each cover id fetched once: $report", run.map { it.substringBefore('?') }.distinct().size, run.size)
                 // Segno Connect: between the start and the end, one queue request per track change (the holder's `track` write).
                 queueWindows.drop(1).forEachIndexed { i, w -> assertTrue("queue requests <= 1 at change ${i + 1}: $queueWindows", w.size <= 1) }
-                assertTrue("the holder's track writes: $queueWindows", queueWindows.drop(1).flatten().all { it.startsWith("PATCH queues/") && it.endsWith("/playback") })
+                assertTrue("the holder's track writes: $queueWindows", queueWindows.drop(1).flatten().all { it == "PATCH live/playback" })
                 val on = onWindows.flatten()
                 assertEquals("screen on, each cover request (id, size) once: ${describe(onWindows)}", on.distinct(), on)
             } finally {

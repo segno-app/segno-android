@@ -83,11 +83,25 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
         val leaseExpiresAt: Long?, val station: String?, val createdBy: String,
     )
 
-    private class Q(val id: String, var name: String, var items: List<String>, var currentIndex: Int, var positionMs: Long,
+    private class Q(val id: String, var name: String, initialItems: List<String>, var currentIndex: Int, var positionMs: Long,
         var positionAt: Long, var state: String = "paused", var finished: Boolean = false, var version: Long = 1,
         var updatedAt: Long, var updatedBy: String, var playedAt: Long? = null, var playedBy: String? = null,
         var leaseId: String? = null, var leaseDevice: String? = null, var leaseGrantedAt: Long = 0, var leaseExpiresAt: Long = 0,
         var station: String? = null, val createdAt: Long, val createdBy: String) {
+        var itemsVersion: Long = 1
+        private var entrySerial = 0
+        fun newEntryId() = "e_${id}_${++entrySerial}"
+        var entryIds: List<String> = initialItems.map { newEntryId() }
+        var items: List<String> = initialItems
+            set(value) {
+                if (field != value) itemsVersion++
+                val available = field.zip(entryIds).toMutableList()
+                entryIds = value.map { song ->
+                    val i = available.indexOfFirst { it.first == song }
+                    if (i < 0) newEntryId() else available.removeAt(i).second
+                }
+                field = value
+            }
         fun snapshot() = QueueState(id, name, items, currentIndex, positionMs, positionAt, state, finished, version, updatedAt,
             updatedBy, playedAt, playedBy, leaseId, leaseDevice, leaseId?.let { leaseExpiresAt }, station, createdBy)
     }
@@ -385,19 +399,19 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
     /** [live]: the Connect members too (§7.9.2 `positionMsAt`, §7.9.3 `now`, §2.15 `albumIds`). */
     private fun json(q: Q, caller: String?, items: Boolean = true, runs: Boolean = false, songs: Boolean = false, live: Boolean = false): String {
         val b = StringBuilder("{")
-        b.append(""""id":"${q.id}","name":${str(q.name)},"itemsVersion":${q.version},"repeat":"off",""")
+        b.append(""""id":"${q.id}","name":${str(q.name)},"itemsVersion":${q.itemsVersion},"repeat":"off",""")
         if (items) {
             b.append(""""items":[${q.items.joinToString(",") { str(it) }}],""")
             val entriesJson = q.items.mapIndexed { i, songId ->
                 val albumId = albumOf(songId)?.let(::str) ?: "null"
                 val dur = info(songId)?.durationMs ?: 240_000L
-                """{"entryId":"e_${q.id}_$i","songId":${str(songId)},"albumId":$albumId,"durationMs":$dur}"""
+                """{"entryId":"${q.entryIds[i]}","songId":${str(songId)},"albumId":$albumId,"durationMs":$dur}"""
             }.joinToString(",")
             b.append(""""entries":[$entriesJson],""")
         }
         val curSong = q.items.getOrNull(q.currentIndex)
         val playbackJson = curSong?.let { songId ->
-            """{"entryId":"e_${q.id}_${q.currentIndex}","songId":${str(songId)},"index":${q.currentIndex},"positionMs":${livePosition(q)},"playInstanceId":"pi_${q.id}_${q.version}"}"""
+            """{"entryId":"${q.entryIds[q.currentIndex]}","songId":${str(songId)},"index":${q.currentIndex},"positionMs":${livePosition(q)},"playInstanceId":"pi_${q.id}_${q.version}"}"""
         } ?: "null"
         b.append(""""playback":$playbackJson,""")
         b.append(""""itemCount":${q.items.size},"currentIndex":${q.currentIndex},"currentSongId":${curSong?.let(::str) ?: "null"},""")
@@ -598,7 +612,7 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
         liveRevision++
         return Answer(
             200,
-            """{"liveRevision":$liveRevision,"itemsVersion":${q.version},"serverTime":"${time(now())}","expiresAt":"${time(q.leaseExpiresAt)}"}""",
+            """{"liveRevision":$liveRevision,"itemsVersion":${q.itemsVersion},"serverTime":"${time(now())}","expiresAt":"${time(q.leaseExpiresAt)}"}""",
         )
     }
 
@@ -621,13 +635,47 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
             }
             "skipAlbum" -> skipAlbum(q, device, id)
             "dislike" -> dislike(q, device, id, f)
-            "edit_insert" -> edit(device, JsonObject(buildMap {
-                put("op", JsonPrimitive(when (f.text("at")) { "next" -> "playNext"; "start" -> "insert"; else -> "append" }))
-                if (f.text("at") == "start") put("at", JsonPrimitive(0))
-                f["songIds"]?.let { put("songIds", it) }
-            }))
+            "edit_insert", "edit_remove", "edit_move" -> editV2(device, f)
             else -> problem(400, "invalid_request")
         }
+    }
+
+    private fun editV2(device: String, f: JsonObject): Answer {
+        val q = live() ?: return problem(400, "invalid_request")
+        if (f.long("baseItemsVersion")?.let { it != q.itemsVersion } == true)
+            return problem(409, "version_conflict", current = json(q, null, live = true))
+        fun mismatch() = problem(409, "index_mismatch", current = json(q, null, live = true))
+        val translated = mutableMapOf<String, kotlinx.serialization.json.JsonElement>()
+        when (f.text("action")) {
+            "edit_insert" -> {
+                val ids = f.ids("songIds") ?: f.text("songId")?.let(::listOf) ?: return problem(400, "invalid_request")
+                val after = f.text("afterEntryId")
+                val at = if (after != null) {
+                    val index = q.entryIds.indexOf(after)
+                    if (index < 0) return mismatch()
+                    index + 1
+                } else when (f.text("at")) {
+                    null, "end" -> q.items.size
+                    "start" -> 0
+                    "next" -> if (q.items.isEmpty()) 0 else q.currentIndex + 1
+                    else -> return problem(400, "invalid_request")
+                }
+                translated["op"] = JsonPrimitive("insert")
+                translated["at"] = JsonPrimitive(at)
+                translated["songIds"] = JsonArray(ids.map(::JsonPrimitive))
+            }
+            else -> {
+                val ids = f.ids("entryIds") ?: f.text("entryId")?.let(::listOf) ?: return problem(400, "invalid_request")
+                val indices = ids.map { q.entryIds.indexOf(it) }
+                if (indices.any { it < 0 }) return mismatch()
+                translated["indices"] = JsonArray(indices.map(::JsonPrimitive))
+                if (f.text("action") == "edit_move") {
+                    translated["op"] = JsonPrimitive("move")
+                    translated["at"] = f["toIndex"] ?: return problem(400, "invalid_request")
+                } else translated["op"] = JsonPrimitive("remove")
+            }
+        }
+        return edit(device, JsonObject(translated))
     }
 
     /** Connect v2 command answer carrying `live` (plus v1 compatibility fields). */
@@ -672,9 +720,11 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
 
     private fun pause(q: Q?, device: String, commandId: String): Answer {
         if (q == null) return outcome(commandId, null, device, "applied")
-        onlineHolder(q)?.let { routeTo(it, q, "pause", commandId); return outcome(commandId, q, device, "sent", target = it, withQueue = false) }
-        // §7.9.4: a pause Segno applies itself (the holder is not present) ends the lease too.
-        if (q.state == "playing") { freeze(q); q.state = "paused"; q.leaseDevice?.let(::lastPaused); q.leaseId = null; q.leaseDevice = null; step(q, device) }
+        // Connect v2 applies pause on the server, including when the active player is online.
+        if (q.state == "playing") {
+            freeze(q); q.state = "paused"; q.leaseDevice?.let(::lastPaused)
+            q.leaseId = null; q.leaseDevice = null; step(q, device); liveRevision++
+        }
         return outcome(commandId, q, device, "applied")
     }
 
@@ -790,9 +840,8 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
     /** A station change Segno wrote: an online holder plays from the new place (`load`, [moved]) or reads the list (`items`). */
     private fun stationAnswer(q: Q, device: String, commandId: String, moved: Boolean): Answer {
         step(q, device)
-        val holder = onlineHolder(q) ?: return outcome(commandId, q, device, "applied")
-        if (moved) routeTo(holder, q, "load", commandId, """{"index":${q.currentIndex},"positionMs":0}""") else routeTo(holder, q, "items", commandId)
-        return outcome(commandId, q, device, "sent", target = holder)
+        liveRevision++
+        return outcome(commandId, q, device, "applied")
     }
 
     /** `skipAlbum`: the current album's run goes, the first item after it plays from 0:00, one pick with `skipped`. */
@@ -801,9 +850,10 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
         if (q.items.isEmpty()) return problem(400, "empty_queue")
         val run = currentRun(q)
         val album = albumOf(q.items[q.currentIndex])
+        val exclude = q.items.mapNotNull(::albumOf).distinct()
         q.items = q.items.take(run.first) + q.items.drop(run.last + 1)
         q.currentIndex = run.first.coerceAtMost((q.items.size - 1).coerceAtLeast(0)); q.positionMs = 0; q.positionAt = now()
-        val pick = stationPick(station, q.items.mapNotNull(::albumOf).distinct(), album)
+        val pick = stationPick(station, exclude, album)
         if (pick.code == null) q.items = q.items + pick.songIds
         return stationAnswer(q, device, commandId, moved = true)
     }
@@ -814,13 +864,14 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
         val currentAlbum = q.items.getOrNull(q.currentIndex)?.let(::albumOf)
         val album = f.text("albumId") ?: currentAlbum ?: return problem(400, "invalid_request")
         disliked(station, album)
+        val exclude = q.items.mapNotNull(::albumOf).distinct()
         val wasCurrent = album == currentAlbum
         val next = if (wasCurrent) currentRun(q).last + 1 else q.currentIndex
         val index = q.items.take(next).count { albumOf(it) != album }
         q.items = q.items.filter { albumOf(it) != album }
         q.currentIndex = index.coerceAtMost((q.items.size - 1).coerceAtLeast(0))
         if (wasCurrent) { q.positionMs = 0; q.positionAt = now() }
-        val pick = stationPick(station, q.items.mapNotNull(::albumOf).distinct(), null)
+        val pick = stationPick(station, exclude, null)
         if (pick.code == null) q.items = q.items + pick.songIds
         return stationAnswer(q, device, commandId, moved = wasCurrent)
     }
@@ -882,7 +933,11 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
         }
         val kept = list.indexOfFirst { it.first == q.currentIndex }
         if (list.map { it.second } != q.items) q.finished = false
+        val oldEntryIds = q.entryIds
+        val oldItems = q.items
         q.items = list.map { it.second }
+        q.entryIds = list.map { pair -> pair.first?.let { oldEntryIds[it] } ?: q.newEntryId() }
+        if (q.items == oldItems && q.entryIds != oldEntryIds) q.itemsVersion++
         if (kept >= 0) q.currentIndex = kept else {
             q.currentIndex = q.currentIndex.coerceAtMost((q.items.size - 1).coerceAtLeast(0)); q.positionMs = 0; q.positionAt = now()
         }
