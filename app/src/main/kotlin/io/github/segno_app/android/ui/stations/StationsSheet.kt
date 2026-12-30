@@ -102,8 +102,8 @@ fun StationsSheet(controller: MediaController?, stations: List<Station>?, refres
     fun start(station: Station) {
         val player = controller ?: return
         if (starting != null) return
-        if (running.id == station.id) { onDismiss(); return }
-        // Every DJ keeps its place: choosing one is always `load {stationId}`, and Segno continues it (§10.1, BP-CONN-34).
+        if (running.id == station.id && player.isPlaying) { onDismiss(); return }
+        // Choosing a DJ starts a fresh queue on Segno (or keeps the live queue if that station is already playing).
         starting = station.id
         scope.launch {
             val result = player.stationCommand(START_STATION, Bundle().apply {

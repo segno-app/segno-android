@@ -152,13 +152,16 @@ class Sg7aStationDeviceTest {
             capture("home-idle.png")
             startCalm(server, shots = true)
             capture("home-pill.png")
-            // The running station has the check; choosing it again changes nothing.
+            // While actively playing, the running station has the check and choosing it again changes nothing.
+            compose.runOnIdle { player!!.play() }
+            eventually { onPlayer { it.isPlaying } }
             compose.onNodeWithTag("stationPill").performClick()
             waitTag("stationCheck-calm")
             capture("sheet-running.png")
             compose.onNodeWithTag("stationRow-calm").performClick()
             waitGone("stationsSheet")
-            assertEquals("no new start for the running station", 2, calls(server, "calm").size)
+            assertEquals("no new start for the playing station", 2, calls(server, "calm").size)
+            compose.runOnIdle { player!!.pause() }
 
             // Now Playing during a station: dislike and Skip album instead of shuffle and repeat, the tag instead of the queue icon.
             compose.onNodeWithTag("miniPlayer").performClick()

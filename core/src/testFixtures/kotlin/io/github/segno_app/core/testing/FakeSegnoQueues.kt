@@ -202,9 +202,9 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
         }
     }
 
-    /** §7.2: the plain queues; with `?station=all` every DJ queue too (§10.1). */
+    /** §7.2: all queues, including DJ queues. */
     private fun list(device: String, runs: Boolean, headers: Map<String, String>, stations: Boolean): Answer {
-        val ordered = queues.values.filter { stations || it.station == null }.sortedWith(
+        val ordered = queues.values.sortedWith(
             if ((level ?: 0) >= 3) compareByDescending<Q> { it.playedAt != null }.thenByDescending { it.playedAt ?: it.updatedAt }
                 .thenByDescending { it.updatedAt }
             else compareByDescending { it.updatedAt })
@@ -222,17 +222,10 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
         val index = (fields.long("currentIndex") ?: 0).toInt().coerceIn(0, (items.size - 1).coerceAtLeast(0))
         val position = (fields.long("positionMs") ?: 0).coerceAtLeast(0)
         val station = fields.text("station")?.ifEmpty { null }
-        val reuse = station?.let { s -> queues.values.firstOrNull { it.station == s } }
-        val answer = if (reuse != null) {
-            reuse.name = name; reuse.items = items; reuse.currentIndex = index; reuse.positionMs = position; reuse.positionAt = now()
-            reuse.station = station; reuse.finished = false
-            step(reuse, device); ok(reuse, device)
-        } else {
-            val q = Q("q_${++nextId}", name, items, index, position, now(), updatedAt = now(), updatedBy = device, station = station,
-                createdAt = now(), createdBy = device)
-            queues[q.id] = q
-            Answer(201, json(q, device), "\"1\"")
-        }
+        val q = Q("q_${++nextId}", name, items, index, position, now(), updatedAt = now(), updatedBy = device, station = station,
+            createdAt = now(), createdBy = device)
+        queues[q.id] = q
+        val answer = Answer(201, json(q, device), "\"1\"")
         if (key != null) keys[key] = body to answer
         return answer
     }
@@ -724,22 +717,19 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
     }
 
     /**
-     * §10.1 (`autodj: 5`, BP-CONN-34): the station's DJ queue at its place, refilled when its current album is the last;
-     * a finished or empty one starts fresh in the same queue; none yet: created. No long-break or stale-album rules.
+     * §10.1 (`autodj: 5`, BP-CONN-34): if this station is already live and actively playing, keep its queue;
+     * otherwise create a fresh DJ queue with two picks.
      */
     private fun loadStation(device: String, commandId: String, station: String, name: String?): Answer {
-        val parked = queues.values.firstOrNull { it.station == station }
-        if (parked != null && parked.items.isNotEmpty() && !parked.finished) {
-            stationRules(parked, device, notify = false)
-            return playHere(parked, device, commandId)
+        val current = live()
+        if (current != null && current.station == station && current.leaseId != null && !current.finished) {
+            stationRules(current, device, notify = false)
+            return playHere(current, device, commandId)
         }
         val first = stationPick(station, emptyList(), null)
         first.code?.let { return problem(404, it) }
         val title = name ?: first.stationName ?: station
-        val q = parked?.apply {
-            this.name = title; items = first.songIds; currentIndex = 0; positionMs = 0; positionAt = now()
-            finished = false; step(this, device)
-        } ?: Q("q_${++nextId}", title, first.songIds, 0, 0, now(), updatedAt = now(), updatedBy = device, station = station,
+        val q = Q("q_${++nextId}", title, first.songIds, 0, 0, now(), updatedAt = now(), updatedBy = device, station = station,
             createdAt = now(), createdBy = device).also { queues[it.id] = it }
         stationRules(q, device, notify = false)
         return playHere(q, device, commandId)
