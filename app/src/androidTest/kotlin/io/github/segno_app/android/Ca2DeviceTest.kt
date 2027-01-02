@@ -200,14 +200,16 @@ class Ca2DeviceTest {
                 runBlocking { app.cacheSettings.setTracksAhead(2) }
                 compose.runOnIdle { connection = PlaybackConnection(context) }
                 val player = connection!!.controller.get(15, TimeUnit.SECONDS)
+                // ReadAheadRest only reads ahead while playing (never while paused); start playing, move the window, then pause.
                 compose.runOnIdle {
                     player.setMediaItems(window.map { SegnoPlayer.mediaItem(QueueEntry(it, durationMs = 2_000, formatName = "FLAC")) })
-                    player.prepare(); player.pause()
+                    player.prepare(); player.play()
                 }
                 val cache = app.trackCache!!
                 eventually { window.take(3).all { cache.contains(it) } }
-                compose.runOnIdle { player.seekTo(5, 0) }
+                instrumentation.runOnMainSync { player.seekTo(5, 0) }
                 eventually { window.subList(5, 8).all { cache.contains(it) } }
+                instrumentation.runOnMainSync { player.pause() }
                 assertTrue("Files no longer go when they leave the window", window.take(3).all { cache.contains(it) })
                 assertFalse(cache.contains(window[9]))
                 // "Download whole queue": a one-shot read-ahead of the whole queue, no kept set.

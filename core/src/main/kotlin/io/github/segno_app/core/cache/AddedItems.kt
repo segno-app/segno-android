@@ -36,7 +36,7 @@ data class TrackMeta(
     }
 }
 
-fun QueueEntry.songFormat() = SongFormat(formatName?.lowercase(), bitRate, (durationMs / 1000).toInt().takeIf { it > 0 })
+fun QueueEntry.songFormat() = SongFormat(formatName?.lowercase(), bitRate, (durationMs / 1000).toInt().takeIf { it > 0 }, sizeBytes)
 
 /** One track of an added album, playlist, track or queue. */
 @Serializable

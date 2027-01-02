@@ -748,14 +748,15 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
 
     private fun jump(q: Q?, device: String, commandId: String, f: JsonObject): Answer {
         if (q == null || q.items.isEmpty()) return problem(400, "empty_queue")
-        val index = f.long("index")?.toInt()?.takeIf { it in q.items.indices } ?: return problem(400, "invalid_request")
+        val index = (f.text("entryId")?.let { q.entryIds.indexOf(it).takeIf { i -> i >= 0 } }
+            ?: f.long("index")?.toInt())?.takeIf { it in q.items.indices } ?: return problem(400, "invalid_request")
         f.text("songId")?.let { if (q.items[index] != it) return problem(409, "index_mismatch", current = json(q, null, live = true)) }
         val position = (f.long("positionMs") ?: 0).coerceAtLeast(0)
         onlineHolder(q)?.let {
             routeTo(it, q, "jump", commandId, """{"index":$index,"positionMs":$position}""")
             return outcome(commandId, q, device, "sent", target = it, withQueue = false)
         }
-        q.currentIndex = index; q.positionMs = clamp(q, position); q.positionAt = now(); q.finished = false; step(q, device)
+        q.currentIndex = index; q.positionMs = clamp(q, position); q.positionAt = now(); q.finished = false; step(q, device); liveRevision++
         stationRules(q, device)
         return outcome(commandId, q, device, "applied")
     }
@@ -809,7 +810,11 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
 
     private fun switch(device: String, commandId: String, f: JsonObject): Answer {
         val q = queues[f.text("queueId") ?: return problem(400, "invalid_request")] ?: return problem(404, "not_found")
-        if (q.items.isEmpty()) return outcome(commandId, emptyLive(device, q.name, q), device, "applied")
+        if (q.items.isEmpty()) {
+            val fresh = emptyLive(device, q.name, q)
+            liveRevision++
+            return outcome(commandId, fresh, device, "applied")
+        }
         val index = f.long("index")?.toInt(); val position = f.long("positionMs")
         if (index != null || position != null) {
             index?.let { q.currentIndex = it.coerceIn(0, q.items.size - 1); q.positionMs = 0 }
@@ -956,6 +961,7 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
             q.currentIndex = q.currentIndex.coerceAtMost((q.items.size - 1).coerceAtLeast(0)); q.positionMs = 0; q.positionAt = now()
         }
         step(q, device)
+        liveRevision++
         onlineHolder(q)?.takeIf { it != device }?.let { routeTo(it, q, "items", commandId) }
         return outcome(commandId, q, device, "applied", status = 200)
     }

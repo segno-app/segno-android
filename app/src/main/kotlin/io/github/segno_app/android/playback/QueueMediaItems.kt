@@ -24,6 +24,7 @@ internal object QueueMediaItems {
                     song.bitRate?.let { putInt("bitRate", it) }
                     song.bitDepth?.let { putInt("bitDepth", it) }
                     song.samplingRate?.let { putInt("sampleRate", it) }
+                    song.size?.takeIf { it > 0 }?.let { putLong("sizeBytes", it) }
                     putString("coverArtId", coverArtId(song, album))
                     putString("albumId", song.albumId ?: album?.id)
                     song.discSubtitle?.takeIf { it.isNotBlank() }?.let { putString("discSubtitle", it) }

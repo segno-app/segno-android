@@ -93,6 +93,7 @@ class ConnectMachine(
         val entryId: String?,
         val targetIndex: Int,
         var positionMs: Long,
+        val play: Boolean = true,
     )
     private var pendingPlay: PendingPlay? = null
 
@@ -405,9 +406,26 @@ class ConnectMachine(
         // If another device took over playback while we held a locally paused queue in the engine,
         // stop and clear our local engine immediately so no stale track lingers.
         val remoteActive = hydrated.activePlayer != null && hydrated.activePlayer.deviceId != deviceId
-        if (remoteActive && !handle.isOnlineActive() && !handle.isOfflineLocal() && installedQueueKey != null) {
-            installedQueueKey = null
-            player?.stop()
+        if (remoteActive && !handle.isOnlineActive() && !handle.isOfflineLocal()) {
+            if (pendingPlay?.play == false) pendingPlay = null
+            if (installedQueueKey != null) {
+                installedQueueKey = null
+                player?.stop()
+            }
+        } else if (!remoteActive && !handle.isOnlineActive() && !handle.isOfflineLocal()) {
+            if (pendingPlay?.play == false &&
+                (hydratedQueue == null || hydratedQueue.id != pendingPlay?.queueId || hydratedQueue.finished)
+            ) {
+                pendingPlay = null
+            }
+            if (hydratedQueue != null && !hydratedQueue.finished &&
+                installedQueueKey == (hydratedQueue.id to hydratedQueue.itemsVersion)
+            ) {
+                val p = player
+                if (p != null && p.state.value.index != hydratedQueue.resolvedIndex) {
+                    p.jump(hydratedQueue.resolvedIndex, hydratedQueue.resolvedPositionMs)
+                }
+            }
         }
         store.apply(LiveInput.Updated(hydrated, monotonicMs()))
         onLiveChanged(hydrated)
@@ -507,22 +525,27 @@ class ConnectMachine(
                 }
             }
             FfiEngineCommand.Stop -> {
-                pendingPlay = null
-                reconciledInstall = null
-                pendingColdAdopt = null
-                queueFetchRetryJob?.cancel()
-                queueFetchRetryJob = null
-                queueFetchRetryAttempt = 0
                 val live = latestLive
                 val remoteActive = live?.activePlayer != null && live.activePlayer.deviceId != deviceId
                 val q = live?.queue
-                val keepPausedLocally = !remoteActive && installedQueueKey != null && p?.state?.value?.finished != true &&
-                    q != null && !q.finished && !q.resolvedItems.isNullOrEmpty()
+                val localQueueAlive = !remoteActive && q != null && !q.finished && !q.resolvedItems.isNullOrEmpty()
+                val deferredLocalPause = localQueueAlive && pendingPlay?.queueId == q.id
+                if (deferredLocalPause) {
+                    pendingPlay = pendingPlay?.copy(play = false)
+                } else {
+                    pendingPlay = null
+                    queueFetchRetryJob?.cancel()
+                    queueFetchRetryJob = null
+                    queueFetchRetryAttempt = 0
+                }
+                reconciledInstall = null
+                pendingColdAdopt = null
+                val keepPausedLocally = localQueueAlive && installedQueueKey != null && p?.state?.value?.finished != true
                 if (handle.isOfflineLocal() || keepPausedLocally) {
                     // Keep the local queue and cursor intact when paused locally (online or offline),
                     // so DeepSleep keeps the foreground grace and Android Auto/resume keep the local copy.
                     p?.pause()
-                } else {
+                } else if (!deferredLocalPause) {
                     installedQueueKey = null
                     p?.stop()
                 }
@@ -542,8 +565,8 @@ class ConnectMachine(
             } else {
                 cached.queue
             }
-            val idx = resolvePendingIndex(baseQ, pending)
-            installAndReconcile(gen, p, QueueWithSongs(baseQ, cached.songs), idx, pending.songId, pending.positionMs)
+            val idx = if (pending.play) resolvePendingIndex(baseQ, pending) else (liveQueue?.resolvedIndex ?: resolvePendingIndex(baseQ, pending))
+            installAndReconcile(gen, p, QueueWithSongs(baseQ, cached.songs), idx, pending.songId, pending.positionMs, play = pending.play)
         } else {
             launchFetchQueue(gen, pending.queueId)
         }
@@ -567,11 +590,12 @@ class ConnectMachine(
         targetIdx: Int,
         expectedSongId: String,
         posMs: Long,
+        play: Boolean = true,
     ) {
         val items = qws.queue.resolvedItems.orEmpty()
         // If cold-offline playback just handed over this exact queue & cursor while playing, adopt without restarting audio.
         val coldAdopt = pendingColdAdopt
-        if (coldAdopt != null && coldAdopt.first == items && coldAdopt.second == targetIdx &&
+        if (play && coldAdopt != null && coldAdopt.first == items && coldAdopt.second == targetIdx &&
             p.state.value.playing && p.state.value.songId == expectedSongId
         ) {
             pendingColdAdopt = null
@@ -603,7 +627,7 @@ class ConnectMachine(
         }
 
         val effectivePos = if (playableIdx == targetIdx) posMs else 0L
-        val installed = p.install(qws, playableIdx, effectivePos, play = true)
+        val installed = p.install(qws, playableIdx, effectivePos, play = play)
         if (!installed) {
             if (handle.isOnlineActive() || handle.isOfflineLocal()) {
                 if (!handle.isOfflineLocal()) installedQueueKey = null
@@ -750,8 +774,9 @@ class ConnectMachine(
                     val p = player
                     if (pending != null && pending.queueId == queueId && p != null) {
                         pendingPlay = null
-                        val idx = resolvePendingIndex(hydrated, pending)
-                        installAndReconcile(gen, p, updatedQws, idx, pending.songId, pending.positionMs)
+                        val latestQ = latestLive?.queue?.takeIf { it.id == queueId }
+                        val idx = if (pending.play) resolvePendingIndex(hydrated, pending) else (latestQ?.resolvedIndex ?: resolvePendingIndex(hydrated, pending))
+                        installAndReconcile(gen, p, updatedQws, idx, pending.songId, pending.positionMs, play = pending.play)
                     } else if (handle.isOnlineActive() && latestLive?.queue?.id == queueId && p != null) {
                         if (p.adopt(updatedQws)) {
                             installedQueueKey = updatedQws.queue.id to updatedQws.queue.itemsVersion

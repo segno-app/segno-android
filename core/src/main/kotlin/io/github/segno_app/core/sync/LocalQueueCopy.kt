@@ -37,14 +37,15 @@ data class LocalQueueCopy(
         val formatName: String? = null, val bitRate: Int? = null,
         val trackGain: Double? = null, val albumGain: Double? = null, val trackPeak: Double? = null, val albumPeak: Double? = null,
         val albumContinuationId: String? = null, val year: Int? = null, val albumArtist: String? = null,
-        val bitDepth: Int? = null, val sampleRate: Int? = null,
+        val bitDepth: Int? = null, val sampleRate: Int? = null, val sizeBytes: Long? = null,
     ) {
         fun toQueueEntry() = QueueEntry(songId, title = title, artist = artist, album = album, albumId = albumId,
             coverArtId = coverArtId, trackNumber = trackNumber, discNumber = discNumber, durationMs = durationMs,
             albumRating = albumRating, formatName = formatName, bitRate = bitRate?.let(::kbps),
             replayGain = if (listOf(trackGain, albumGain, trackPeak, albumPeak).all { it == null }) null
                 else io.github.segno_app.core.playback.ReplayGainMetadata(trackGain, albumGain, trackPeak, albumPeak),
-            albumContinuationId = albumContinuationId, year = year, albumArtist = albumArtist, bitDepth = bitDepth, sampleRate = sampleRate)
+            albumContinuationId = albumContinuationId, year = year, albumArtist = albumArtist, bitDepth = bitDepth,
+            sampleRate = sampleRate, sizeBytes = sizeBytes)
 
         companion object {
             /** Copies saved before 6e2fdc45 hold Segno's bit/s; no real kbps value reaches 10 000. */
@@ -52,7 +53,8 @@ data class LocalQueueCopy(
 
             fun of(e: QueueEntry) = Entry(e.songId, e.title, e.artist, e.album, e.albumId, e.coverArtId, e.trackNumber,
                 e.discNumber, e.durationMs, e.albumRating, e.formatName, e.bitRate, e.replayGain?.trackGain,
-                e.replayGain?.albumGain, e.replayGain?.trackPeak, e.replayGain?.albumPeak, e.albumContinuationId, e.year, e.albumArtist, e.bitDepth, e.sampleRate)
+                e.replayGain?.albumGain, e.replayGain?.trackPeak, e.replayGain?.albumPeak, e.albumContinuationId, e.year,
+                e.albumArtist, e.bitDepth, e.sampleRate, e.sizeBytes)
         }
     }
 

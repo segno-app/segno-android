@@ -237,6 +237,7 @@ internal fun queueEntries(items: List<androidx.media3.common.MediaItem>): List<Q
         artist = m.artist?.toString().orEmpty(), trackNumber = m.trackNumber, discNumber = m.discNumber,
         discSubtitle = m.extras?.getString("discSubtitle"),
         formatName = m.extras?.getString("formatName"), bitRate = m.extras?.takeIf { it.containsKey("bitRate") }?.getInt("bitRate"),
+        sizeBytes = m.extras?.takeIf { it.containsKey("sizeBytes") }?.getLong("sizeBytes"),
         year = m.releaseYear, albumArtist = m.albumArtist?.toString(), coverArtId = m.extras?.getString("coverArtId"), durationMs = m.durationMs ?: 0,
         // RG-1: "Keep queue offline" stores these entries' metadata, gain included.
         replayGain = m.extras?.readReplayGain())

@@ -24,6 +24,8 @@ data class QueueEntry(
     /** The original's bit depth and sample rate in Hz (Segno `file`): the Now Playing chip's "FLAC 24/96". */
     val bitDepth: Int? = null,
     val sampleRate: Int? = null,
+    /** Original file size in bytes (Segno `file.sizeBytes`): exact room estimate before read-ahead downloads. */
+    val sizeBytes: Long? = null,
     val replayGain: ReplayGainMetadata? = null,
     val albumContinuationId: String? = null,
     val year: Int? = null,

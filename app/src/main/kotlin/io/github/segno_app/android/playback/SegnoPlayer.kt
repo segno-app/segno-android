@@ -343,6 +343,7 @@ class SegnoPlayer(
                     entry.bitRate?.let { putInt("bitRate", it) }
                     entry.bitDepth?.let { putInt("bitDepth", it) }
                     entry.sampleRate?.let { putInt("sampleRate", it) }
+                    entry.sizeBytes?.takeIf { it > 0 }?.let { putLong("sizeBytes", it) }
                     putString("albumContinuationId", entry.albumContinuationId)
                     entry.discSubtitle?.let { putString("discSubtitle", it) }
                     putBoolean("cached", entry.source is TrackSource.CachedFile)
