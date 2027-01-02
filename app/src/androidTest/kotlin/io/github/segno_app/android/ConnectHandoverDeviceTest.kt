@@ -55,6 +55,9 @@ class ConnectHandoverDeviceTest : ConnectDeviceTestBase() {
         waitFor("no media notification while a viewer", 5_000) { !mediaNotification() }
         // The followed song's waveform loads while only following (the engine is empty then).
         waitFor("the followed song's waveform", 20_000) { app.trackCache?.waveform(song) != null }
+        // Following another device must never read audio tracks ahead (only waveforms load).
+        val followed = live().queue?.resolvedItems.orEmpty()
+        assertTrue("followed tracks are never read ahead while viewing", followed.isNotEmpty() && followed.none { app.trackCache?.contains(it) == true })
     }
 
     @Test fun a2_phoneControlsDriveTheBot() {
