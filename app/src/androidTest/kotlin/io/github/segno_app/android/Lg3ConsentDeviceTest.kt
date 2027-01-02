@@ -191,21 +191,24 @@ class Lg3ConsentDeviceTest {
         }
     }
 
-    @Test(timeout = 120_000) fun reloginSheetNeverAsksAndOnlyForgetClearsTheAgreement() {
+    @Test(timeout = 120_000) fun reloginSheetAsksOnPlainHttpAndOnlyForgetClearsTheAgreement() {
         FakeSegnoServer().use { server ->
             val url = server.baseUrl.trimEnd('/')
             assertNull(runBlocking { sessions.login(url, "synthetic", "synthetic-password") })
             waitTag("home")
             assertTrue("a manual http sign-in records it", runBlocking { app.plainHttpConsent.contains(url) })
-            // Even without a stored agreement the re-login sheet signs in to the saved server without asking.
+            // Plain HTTP re-login always shows LG-3's notice and requires a second press (SessionRoot).
             runBlocking { app.plainHttpConsent.forget(url) }
             val authenticated = countAuthenticated(server)
             runBlocking { sessions.segnoUnauthorized((sessions.state.value as SessionState.Connected).session.token) }
             waitTag("reloginSheet")
             compose.onNodeWithTag("reloginPassword").performTextReplacement("synthetic-password")
             compose.onNodeWithTag("reloginSignIn").performClick()
+            compose.waitUntil(30_000) { noticeShown() }
+            assertEquals("first press asks before sending password", 0, authenticated.get())
+            SystemClock.sleep(700)
+            compose.onNodeWithTag("reloginSignIn").performClick()
             compose.waitUntil(30_000) { sessions.state.value is SessionState.Connected && (sessions.state.value as SessionState.Connected).verified }
-            assertFalse(noticeShown())
             assertTrue(authenticated.get() >= 1)
 
             // Sign-out keeps the agreement; × in Recent servers forgets it.

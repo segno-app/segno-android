@@ -89,6 +89,7 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
         var leaseId: String? = null, var leaseDevice: String? = null, var leaseGrantedAt: Long = 0, var leaseExpiresAt: Long = 0,
         var station: String? = null, val createdAt: Long, val createdBy: String) {
         var itemsVersion: Long = 1
+        var playInstanceId: String = "pi_${id}_0"
         private var entrySerial = 0
         fun newEntryId() = "e_${id}_${++entrySerial}"
         var entryIds: List<String> = initialItems.map { newEntryId() }
@@ -411,7 +412,7 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
         }
         val curSong = q.items.getOrNull(q.currentIndex)
         val playbackJson = curSong?.let { songId ->
-            """{"entryId":"${q.entryIds[q.currentIndex]}","songId":${str(songId)},"index":${q.currentIndex},"positionMs":${livePosition(q)},"playInstanceId":"pi_${q.id}_${q.version}"}"""
+            """{"entryId":"${q.entryIds[q.currentIndex]}","songId":${str(songId)},"index":${q.currentIndex},"positionMs":${livePosition(q)},"playInstanceId":${str(q.playInstanceId)}}"""
         } ?: "null"
         b.append(""""playback":$playbackJson,""")
         b.append(""""itemCount":${q.items.size},"currentIndex":${q.currentIndex},"currentSongId":${curSong?.let(::str) ?: "null"},""")
@@ -629,8 +630,20 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
             "transfer" -> if (q == null || q.items.isEmpty()) problem(400, "empty_queue") else playHere(q, f.text("toDeviceId") ?: device, id)
             "claim" -> {
                 val targetQ = f.text("queueId")?.let(queues::get) ?: q ?: return problem(404, "not_found")
-                f.long("index")?.toInt()?.takeIf { it in targetQ.items.indices }?.let { targetQ.currentIndex = it }
-                f.long("positionMs")?.let { targetQ.positionMs = clamp(targetQ, it); targetQ.positionAt = now() }
+                val entryId = f.text("entryId")
+                val songId = f.text("songId")
+                val matchedIdx = when {
+                    entryId != null -> targetQ.entryIds.indexOf(entryId).takeIf {
+                        it >= 0 && (songId.isNullOrEmpty() || targetQ.items[it] == songId)
+                    }
+                    !songId.isNullOrEmpty() -> targetQ.items.indexOf(songId).takeIf { it >= 0 }
+                    else -> f.long("index")?.toInt()?.takeIf { it in targetQ.items.indices } ?: targetQ.currentIndex
+                }
+                if (matchedIdx != null) {
+                    targetQ.currentIndex = matchedIdx
+                    f.long("positionMs")?.let { targetQ.positionMs = clamp(targetQ, it); targetQ.positionAt = now() }
+                    f.text("playInstanceId")?.takeIf { it.isNotBlank() }?.let { targetQ.playInstanceId = it }
+                }
                 playHere(targetQ, device, id)
             }
             "skipAlbum" -> skipAlbum(q, device, id)
@@ -839,6 +852,7 @@ class FakeSegnoQueues(@Volatile var nowMs: () -> Long = System::currentTimeMilli
 
     /** A station change Segno wrote: an online holder plays from the new place (`load`, [moved]) or reads the list (`items`). */
     private fun stationAnswer(q: Q, device: String, commandId: String, moved: Boolean): Answer {
+        if (moved) return playHere(q, device, commandId)
         step(q, device)
         liveRevision++
         return outcome(commandId, q, device, "applied")

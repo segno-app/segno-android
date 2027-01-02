@@ -51,19 +51,19 @@ class ConnectPlayback(
             player.refreshLive()
         }
 
-        // Track cold offline-started local playback (when segno-core is Idle) using the same 60 s or natural-end
-        // rule as segno-core, preserving attempt identity when handing over on reconnect.
+        // Track cold offline-started local playback (when segno-core is Idle or paused OfflineLocal) using the same 60 s
+        // or natural-end rule as segno-core, preserving attempt identity when handing over on reconnect.
         scope.launch {
             controller.state.collect { st ->
-                if (!holding() && !offlineLocal()) {
+                if (holding() || (offlineLocal() && !coldOfflineLocal)) {
+                    coldOfflineLocal = false
+                    coldPlay.reset(st)
+                } else {
                     if (st.isPlaying) {
                         coldOfflineLocal = true
                     }
                     coldPlay.observe(st, controller.positionMs, SystemClock.elapsedRealtime(), System.currentTimeMillis())
                         ?.let(::recordColdPlay)
-                } else {
-                    coldOfflineLocal = false
-                    coldPlay.reset(st)
                 }
             }
         }
@@ -86,10 +86,8 @@ class ConnectPlayback(
 
         scope.launch {
             host.store.state.collectLatest { s ->
-                val q = s.queue
-                // Never resolve empty entries while slim itemsOmitted is awaiting hydration.
-                if (q != null && !q.itemsOmitted && resolved.stale(q.id, q.resolvedVersion)) resolve(q)
-                // Wait for the first authoritative live snapshot (!catchingUp) before deciding yield vs. handover.
+                // Wait for the first authoritative live snapshot (!catchingUp) before deciding yield vs. handover;
+                // run before resolve(q) so Room index lookup never delays handing over an actively playing offline track.
                 if (s.connected && !s.stale && !s.catchingUp && coldOfflineLocal && !holding() && !offlineLocal()) {
                     coldOfflineLocal = false
                     if (controller.isPlaying) {
@@ -131,7 +129,10 @@ class ConnectPlayback(
                         }
                     }
                 }
-                if (active() && !holding() && !offlineLocal() && !controller.isPlaying && controller.releaseIdle()) {
+                val q = s.queue
+                // Never resolve empty entries while slim itemsOmitted is awaiting hydration.
+                if (q != null && !q.itemsOmitted && resolved.stale(q.id, q.resolvedVersion)) resolve(q)
+                if (viewer() != null && !controller.isPlaying && controller.releaseIdle()) {
                     log("viewer: engine released")
                 }
                 player.refreshLive()
@@ -185,6 +186,10 @@ class ConnectPlayback(
 
     fun holding(): Boolean = host.machine?.isOnlineActive() == true
     private fun offlineLocal(): Boolean = host.machine?.isOfflineLocal() == true
+    private fun locallyPaused(): Boolean {
+        val q = host.store.state.value.queue ?: return false
+        return controller.queue.isNotEmpty() && host.machine?.isLocallyPausedOn(q.id, q.itemsVersion) == true
+    }
 
     /** Upcoming songs in the followed live queue (for waveform preloading). */
     fun followedUpcoming(count: Int): List<String>? {
@@ -195,7 +200,7 @@ class ConnectPlayback(
 
     /** Non-null while this device views the live queue without actively playing it locally. */
     fun viewer(): LiveDisplay? {
-        if (!active() || holding() || offlineLocal()) return null
+        if (!active() || holding() || offlineLocal() || coldOfflineLocal || locallyPaused()) return null
         val s = host.store.state.value
         val q = s.queue ?: return LiveDisplay(emptyList(), 0, false, "off") { 0 }
         val items = if (!q.itemsOmitted && resolved.shows(q.id, q.resolvedVersion)) resolved.items else placeholders(q)
@@ -205,6 +210,18 @@ class ConnectPlayback(
             playing = q.state == LiveState.PLAYING && s.activePlayer != null && !s.stale && !s.catchingUp,
             repeat = q.repeat,
         ) { s.positionAt(SystemClock.elapsedRealtime()) }
+    }
+
+    /**
+     * True when this device is only following another device and should suppress the media notification and
+     * foreground service. Returns false when this device paused playback locally and still holds the queue
+     * in its local controller (so DeepSleep keeps the notification for its grace window).
+     */
+    fun suppressNotification(): Boolean {
+        if (viewer() == null) return false
+        val ap = host.store.state.value.activePlayer
+        if (ap != null && ap.deviceId != host.deviceId) return true
+        return controller.queue.isEmpty()
     }
 
     private val serial get() = host.serial
@@ -439,9 +456,9 @@ class ConnectPlayback(
         }
     }
 
-    private fun serverIndex(shown: Int): Int? = if (holding()) engine.serverIndexOf(shown) else shown
+    private fun serverIndex(shown: Int): Int? = if (holding() || locallyPaused()) engine.serverIndexOf(shown) else shown
     private fun songIdAt(shown: Int): String? =
-        if (holding()) engine.songIdAt(shown) else host.store.state.value.queue?.resolvedItems?.getOrNull(shown)
+        if (holding() || locallyPaused()) engine.songIdAt(shown) else host.store.state.value.queue?.resolvedItems?.getOrNull(shown)
     private fun entryIdAt(serverIndex: Int): String? = host.store.state.value.queue?.entryIdAt(serverIndex)
 
     // ---- Viewer items ----
@@ -453,7 +470,14 @@ class ConnectPlayback(
             q.resolvedVersion,
             q.resolvedItems.orEmpty(),
             { host.store.state.value.queue?.let { it.id to it.resolvedVersion } },
-            read = { ids -> io.github.segno_app.core.segno.IndexReader(app.libraryStore(session.accountKey)).songs(ids) },
+            read = { ids ->
+                val fromIndex = io.github.segno_app.core.segno.IndexReader(app.libraryStore(session.accountKey)).songs(ids)
+                val cached = host.machine?.cachedQueueFor(q.id)?.songs
+                if (cached.isNullOrEmpty() || fromIndex.size >= ids.size) fromIndex
+                else LinkedHashMap(fromIndex).apply {
+                    for (id in ids) if (id !in this) cached[id]?.let { put(id, it) }
+                }
+            },
             item = { QueueMediaItems.from(it) },
         ) { i, id -> placeholder(q, i, id) }
     }

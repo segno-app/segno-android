@@ -254,20 +254,32 @@ class GarageQueueDeviceTest {
             assertEquals("at g5, waiting for the connection", "g5", main { core!!.currentEntry?.songId })
             val phone = (app.sessions.state.value as SessionState.Connected).session.deviceId!!
             val before = server.segnoQueues.requestsOf(phone).size
-            fun loads() = server.segnoQueues.requestsOf(phone).drop(before)
-                .filter { it.path == "live/command" && org.json.JSONObject(it.body).optString("action") == "load" }
+            fun handovers() = server.segnoQueues.requestsOf(phone).drop(before)
+                .filter {
+                    it.path == "live/command" &&
+                        org.json.JSONObject(it.body).optString("action") in setOf("claim", "load")
+                }
             server.goOnline()
             eventually("back online", 90_000) { app.reachability.state.value.link == Link.ONLINE }
-            eventually("the hand-over", 30_000) { loads().isNotEmpty() }
+            eventually("the hand-over", 30_000) { handovers().isNotEmpty() }
             eventually("this phone holds Segno's live queue", 30_000) { app.connect.store.state.value.activePlayer?.deviceId == phone }
             Thread.sleep(3_000)
-            report("9 handed over", "loads=${loads().map { it.body }}; ${describe()}")
-            assertEquals("one hand-over load", 1, loads().size)
-            val body = org.json.JSONObject(loads().single().body)
-            val songs = body.getJSONArray("songIds").let { a -> (0 until a.length()).map { a.getString(it) } }
-            assertEquals("the phone's songs", ids, songs)
-            assertEquals("the phone's song (g5)", 4, body.getInt("index"))
+            report("9 handed over", "handovers=${handovers().map { it.body }}; ${describe()}")
+            assertEquals("one hand-over command", 1, handovers().size)
+            val body = org.json.JSONObject(handovers().single().body)
+            val action = body.optString("action")
             assertTrue("its position: $body", body.has("positionMs"))
+            if (action == "claim") {
+                assertEquals("the phone's song (g5)", "g5", body.optString("songId"))
+                assertTrue("its playInstanceId: $body", body.optString("playInstanceId").isNotBlank())
+                val live = server.segnoQueues.queue(body.getString("queueId"))!!
+                assertEquals("the phone's songs", ids, live.items)
+                assertEquals("server moved to g5", 4, live.currentIndex)
+            } else {
+                val songs = body.getJSONArray("songIds").let { a -> (0 until a.length()).map { a.getString(it) } }
+                assertEquals("the phone's songs", ids, songs)
+                assertEquals("the phone's song (g5)", 4, body.getInt("index"))
+            }
             assertQueue("9b playing online, the same queue")
         }
     }

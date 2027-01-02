@@ -213,6 +213,7 @@ class Sg7aStationDeviceTest {
             compose.onNodeWithTag("upNext").performClick()
             waitTag("queueSheet")
             val row = hasText("Light One") and hasAnyAncestor(hasTestTag("queueList"))
+            waitFor(row)
             compose.onNode(row, true).performTouchInput { swipeLeft() }
             eventually { titles().size == before.size - 1 }
             capture("queue-dj-edit.png")

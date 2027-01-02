@@ -316,25 +316,22 @@ class Aa3StartQueueDeviceTest {
     }
 
     /**
-     * Car station row rule 1: the car's row of the station that already plays hands the player's queue back: no new
-     * `next` call, the same queue and song.
+     * Car station row rule 1: while the station is actively playing, choosing its row again keeps its queue
+     * (no new `next` call, the same queue and song).
      */
     @Test(timeout = 120_000) fun theRunningStationsRowInTheCarKeepsItsQueue() {
         FakeSegnoServer().use { server ->
+            server.segnoMedia.originalOverrides = listOf("track-1", "track-2", "track-3").associateWith { tone(30, 330) to "audio/wav" }
             val framework = connect(server)
             main { framework.transportControls.playFromMediaId("station/calm", null) }
-            eventually("the Calm station queued") { main { media3!!.mediaItemCount == 3 } }
-            main { framework.transportControls.pause() }
-            eventually("paused") { main { !media3!!.isPlaying } }
+            eventually("the Calm station playing") { main { media3!!.mediaItemCount == 3 && media3!!.isPlaying } }
             fun entryIds() = main { (0 until media3!!.mediaItemCount).map { media3!!.getMediaItemAt(it).mediaMetadata.extras?.getString("queueEntryId") } }
             // The install after the load's answer can replace the entries: read them once unchanged for 500 ms (the flake).
             var ids = entryIds()
             eventually("the entry ids settled") { SystemClock.sleep(500); val now = entryIds(); (now == ids).also { ids = now } }
             val current = main { media3!!.currentMediaItemIndex }
             main { framework.transportControls.playFromMediaId("station/calm", null) }
-            // Paused as soon as it plays again (~2 s songs): it stays in album-1, so Segno prunes no album before the
-            // current one (FakeSegnoQueues.stationRules) and the queue handed back starts with the same entries.
-            eventually("plays again") { main { media3!!.isPlaying } }
+            eventually("still playing") { main { media3!!.isPlaying } }
             main { framework.transportControls.pause() }
             // No new start: one `load {stationId}` and its first pick (empty `exclude`). Segno's own refill when the
             // holder's track write enters the last album (§7.9.5) is a third pick, not a start (F3 rerun).

@@ -65,6 +65,7 @@ class ConnectHost(private val app: SegnoApp, private val scope: CoroutineScope) 
     )
 
     private var playedThisProcess = false
+    private val wsWantedByMachine = MutableStateFlow(false)
 
     fun attachPlayer(player: HolderPlayer?) {
         attachedPlayer = player
@@ -76,15 +77,16 @@ class ConnectHost(private val app: SegnoApp, private val scope: CoroutineScope) 
             app.sessions.state.map { (it as? SessionState.Connected)?.session }.distinctUntilChangedBy { it?.token }.collect(::sessionChanged)
         }
         scope.launch {
-            combine(app.transferGate.visible, app.playbackActive, app.sessions.state) { shown, active, state ->
-                Triple(shown, active, state is SessionState.Connected && state.session.deviceId != null)
+            combine(app.transferGate.visible, app.playbackActive, wsWantedByMachine, app.sessions.state) { shown, active, machineWants, state ->
+                Triple(shown, active || machineWants, state is SessionState.Connected && state.session.deviceId != null)
             }.collectLatest { (_, _, signedIn) ->
                 val shown = app.transferGate.visible.value
                 val playing = app.playbackActive.value
+                val machineWants = wsWantedByMachine.value
                 if (playing) playedThisProcess = true
                 if (shown) app.tailscale.wanted()
                 machine?.foreground(shown)
-                val wanted = signedIn && (shown || playing)
+                val wanted = signedIn && (shown || playing || machineWants)
                 if (!wanted && signedIn) {
                     kotlinx.coroutines.delay(CLOSE_GRACE_MS)
                 }
@@ -98,12 +100,28 @@ class ConnectHost(private val app: SegnoApp, private val scope: CoroutineScope) 
                 machine?.networkUp()
             }
         }
+        scope.launch {
+            app.playbackActive.collect { playing ->
+                if (playing && !link.isOpen && app.sessions.state.value is SessionState.Connected) {
+                    link.networkChanged()
+                }
+            }
+        }
+        scope.launch {
+            app.reachability.state.map { it.reachable }.distinctUntilChanged().drop(1).collect { reachable ->
+                if (reachable) {
+                    if (!link.isOpen) link.networkChanged()
+                    machine?.networkUp()
+                }
+            }
+        }
         scope.launch { app.transferGate.visible.collect { if (it && link.isOpen) refresh() } }
     }
 
     private fun sessionChanged(session: Session?) {
         machine?.close()
         machine = null
+        wsWantedByMachine.value = false
         link.reset()
         deviceId = session?.deviceId
         val key = session?.accountKey
@@ -123,8 +141,12 @@ class ConnectHost(private val app: SegnoApp, private val scope: CoroutineScope) 
                 outboxStorage = outbox,
                 monotonicMs = SystemClock::elapsedRealtime,
                 wallMs = System::currentTimeMillis,
-                onOpenWs = { link.setWanted(true) },
-                onCloseWs = { code -> if (code == ConnectLink.QUIT_CODE) link.quit() else link.setWanted(false) },
+                onOpenWs = { wsWantedByMachine.value = true; link.setWanted(true) },
+                onCloseWs = { code ->
+                    wsWantedByMachine.value = false
+                    if (code == ConnectLink.QUIT_CODE) link.quit()
+                    else if (!app.transferGate.visible.value && !app.playbackActive.value) link.setWanted(false)
+                },
                 onUnauthorized = { scope.launch { app.sessions.segnoUnauthorized(session.token) } },
                 onPlaysAccepted = { app.librarySync.trigger() },
                 log = ::log,
@@ -202,7 +224,7 @@ class ConnectHost(private val app: SegnoApp, private val scope: CoroutineScope) 
     /** Nothing plays and UI is hidden (deep sleep / service exit): close socket and idle tunnel. */
     fun idle() {
         if (quitJob?.isActive == true) return
-        if (!app.transferGate.visible.value && !app.playbackActive.value) link.setWanted(false)
+        if (!app.transferGate.visible.value && !app.playbackActive.value && !wsWantedByMachine.value) link.setWanted(false)
         app.tailscale.idle()
     }
 
@@ -260,6 +282,7 @@ class ConnectHost(private val app: SegnoApp, private val scope: CoroutineScope) 
         machine?.signOut()
         machine?.close()
         machine = null
+        wsWantedByMachine.value = false
         link.detach()
         commands = null
         accountKey = null

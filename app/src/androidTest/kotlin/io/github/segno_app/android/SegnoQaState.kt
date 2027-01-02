@@ -141,34 +141,31 @@ class SegnoQaState(
 
         // QA-Segno's queues (docs/rules/devices.md "Baseline"): the only place to edit.
         /** The live queue of the baseline. */
-        const val LIVE_QUEUE_ID = "q_NzdrvWIL5qez"
+        const val LIVE_QUEUE_ID = "q_QD3IZDDndwnH"
         /** "Android test queue": the one queue tests fill ([useTestQueue]); empty, paused, not live, no lease. */
         const val TEST_QUEUE_ID = "q_GHTPKLbD-3t0"
         /**
-         * Every other queue of the baseline (the 04:30 backup), oldest first: the "Unrated" DJ queue (listed with
-         * `station=all`), 15 Gapless queues, five more, the live queue. Segno's
-         * daily cleanup deletes idle ones (14 days; finished ones after 2), so a missing one is only logged.
+         * Every other queue of the baseline, including DJ queues (`station=all`) and the fixed test queue.
+         * Segno's daily cleanup deletes idle ones (14 days; finished ones after 2), so a missing one is only logged.
          */
         val QUEUE_IDS = setOf(
-            "q_kNlqEN2sKH4I",
-            "q_R1OVGSkSrUtH", "q_P-ECPRHKyybE", "q_LN9ZolTio53T", "q_yJF172Ia7mmE", "q_ht2Ula09SdNu", "q_x6yMdksSDq_r",
-            "q_pHHQ2DVKrgBl", "q_Jhz5-U8f8KWr", "q_LxVEWINfOZ_G", "q_KXQi67u3UFc8", "q_Z7Fz3wlf8BiA", "q_P8RTZ5ZXEMxf",
-            "q_59Du0Z_oGXsj", "q_aBS9aHt8cYya", "q_-bS2FJffxidx",
-            "q_HpdbmHgauAZs", "q_4lyViOoyTDzW", "q_Ckj-PuZt8Pi6", "q_D5Pl2XufLlvu", "q_tGlkpqVCSdOL",
+            "q_JPbPF-zYHN2U", "q_-ZMe-fEBsiwM", "q_C44fWZyBbTvg", "q_rhLBsl7P-goO",
+            "q_I9xKGpPueJjy", "q_PxpwTeM2N4p_", "q_QeVcRplOqBi3",
+            TEST_QUEUE_ID,
             LIVE_QUEUE_ID,
         )
 
         /**
-         * QA-Segno's baseline (docs/rules/devices.md). "Song 1" is the first song (index 0). The
-         * SV8 point matches the live queue: while the queue holds SV8's songs, SV8 is not in Continue Listening (BP-CONN-22).
+         * QA-Segno's baseline (docs/rules/devices.md). "Song 1" is the first song (index 0).
          */
         val BASELINE = Record(
-            Queue(LIVE_QUEUE_ID, listOf("so_ivic3zfVR9q3", "so_7qhxIsJbS8ri", "so_b8PtNd7x_njE"), index = 0, positionMs = 1452,
-                state = "paused", leaseDevice = null),
+            Queue(LIVE_QUEUE_ID, listOf("so_PezDshqJHhhc", "so_oLijrIE21TCM", "so_UTkP1rXhSpxW", "so_2RbA4EeCq_uL"),
+                index = 0, positionMs = 0, state = "paused", leaseDevice = null),
             linkedMapOf(
-                "al_SV8nRfv0dg_H" to Point(0, null, 1452),
-                "al_I7CSqzxGtpCD" to Point(1, null, 0),
-                "al_Hxiru4V3eMOA" to Point(0, null, 8000),
+                "al_xlEiPqp78EHa" to Point(1, null, 0),
+                "al_eLrYuTasUZGq" to Point(2, null, 2838),
+                "al_1E3q8aepnv4z" to Point(1, null, 1000),
+                "al_Hxiru4V3eMOA" to Point(0, null, 0),
             ),
         )
     }

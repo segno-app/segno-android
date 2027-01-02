@@ -125,7 +125,7 @@ class PlaybackService : MediaLibraryService() {
     private var deepSleep: DeepSleep? = null
     override fun onUpdateNotificationAsync(session: MediaSession, startInForegroundRequired: Boolean): ListenableFuture<Void> {
         // Connect: another device's playback is only shown here: no notification, no lock-screen player.
-        if (connect?.viewer() != null) {
+        if (connect?.suppressNotification() == true) {
             dropMediaNotification()
             @Suppress("UNCHECKED_CAST") return Futures.immediateVoidFuture() as ListenableFuture<Void>
         }
@@ -176,7 +176,7 @@ class PlaybackService : MediaLibraryService() {
             },
                 // Opus choices into the battery log (preview builds; release passes nothing).
                 log = if (io.github.segno_app.android.diag.BatteryLog.ENABLED) { line -> io.github.segno_app.android.diag.BatteryLog.reach(line) } else null),
-            networkAvailable = { monitor.state.value.available }, nowMs = { android.os.SystemClock.elapsedRealtime() })
+            networkAvailable = { monitor.state.value.available && app.reachability.state.value.reachable }, nowMs = { android.os.SystemClock.elapsedRealtime() })
         val prefetcher = io.github.segno_app.android.cache.Prefetcher(io.github.segno_app.android.net.HttpClientFactory.client)
         val cacheWorker = io.github.segno_app.android.cache.QueueCacheWorker(prefetcher, { monitor.state.value },
             { app.cacheSettings.tracksAhead }, PlaybackDependencies.engineMedia)
@@ -232,6 +232,15 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         scope.launch { monitor.changes.collect { prefetchWake.trySend(Unit) } }
+        scope.launch {
+            app.reachability.state.map { it.reachable }.distinctUntilChanged().drop(1).collect { reachable ->
+                if (reachable) {
+                    controller.networkChanged()
+                    prefetcher.networkChanged()
+                    prefetchWake.trySend(Unit)
+                }
+            }
+        }
         // BAT-6 (d): deep sleep after a pause of DEEP_SLEEP_GRACE_MS once the read-ahead has no download running.
         val readAheadBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
         val deepSleep = DeepSleep(controller.state, readAheadBusy, controller::releaseIdle, transientHold = transientHold,
@@ -369,7 +378,7 @@ class PlaybackService : MediaLibraryService() {
         // stops holding (stop, transfer away) the last one goes, so no stale track can stay. Holding again brings it back
         // through Media3's own update.
         scope.launch {
-            combine(app.connect.store.state, app.reachability.state) { _, _ -> live.viewer() != null }
+            combine(app.connect.store.state, app.reachability.state, controller.state) { _, _, _ -> live.suppressNotification() }
                 .distinctUntilChanged().collect { if (it) dropMediaNotification() }
         }
         val player = SegnoPlayer(controller, { PlaybackDependencies.resolveEntry(it) }, { id ->

@@ -273,8 +273,10 @@ open class AutoLibraryCallback(
     private suspend fun carQueues(session: Session): List<io.github.segno_app.core.queues.QueueRow> {
         withTimeoutOrNull(QUEUES_READ_MS) { app.connect.readQueues() }
         val snapshot = app.queueList.snapshot.value ?: return emptyList()
+        val live = app.connect.store.state.value
         return io.github.segno_app.core.queues.QueueWords.rows(snapshot, session.deviceId.orEmpty(), app.connect.liveQueueId(), playingHere(),
-            app.reachability.state.value.reachable, app.queueList.serverNowMs() ?: snapshot.serverTimeMs ?: 0)
+            app.reachability.state.value.reachable, app.queueList.serverNowMs() ?: snapshot.serverTimeMs ?: 0,
+            live.snapshot?.lastPlayer, live.activePlayer)
     }
 
     /** The names of the stations the car was last shown (a row's play request carries only its id). */

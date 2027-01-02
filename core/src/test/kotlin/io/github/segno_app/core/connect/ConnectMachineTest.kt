@@ -204,7 +204,7 @@ class ConnectMachineTest {
         runCurrent()
         assertFalse(machine.isOnlineActive())
         assertTrue(machine.outputInhibited())
-        assertEquals("stop", player.calls.last())
+        assertEquals("pause", player.calls.last())
         assertTrue(transport.posts.any { it.second.contains(""""action":"pause"""") })
         machine.close()
     }
@@ -302,7 +302,7 @@ class ConnectMachineTest {
         assertFalse("targetHere clears headphone inhibition", machine.outputInhibited())
         assertTrue(machine.isOnlineActive())
         assertTrue("must not bounce back with pause", transport.posts.none { it.second.contains(""""action":"pause"""") })
-        assertTrue(player.calls.last().startsWith("install:q_1:0:so_1"))
+        assertEquals("play", player.calls.last())
         machine.close()
     }
 
@@ -391,7 +391,7 @@ class ConnectMachineTest {
 
         machine.press("""{"action":"play"}""")
         runCurrent()
-        assertTrue(player.calls.last().startsWith("install:q_1:0:so_1"))
+        assertEquals("play", player.calls.last())
         machine.close()
     }
 

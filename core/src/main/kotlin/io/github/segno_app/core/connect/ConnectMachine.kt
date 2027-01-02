@@ -82,7 +82,7 @@ class ConnectMachine(
     private val installedQueueFlow = MutableStateFlow<Pair<String, Long>?>(null)
     private var installSeq = 0L
     // Tracks the currently installed queue (queueId, itemsVersion) so switching cached queues never seeks in place.
-    private var installedQueueKey: Pair<String, Long>? = null
+    @Volatile private var installedQueueKey: Pair<String, Long>? = null
     // Pending seamless adopt for cold-offline local playback handed over to the server.
     @Volatile private var pendingColdAdopt: Pair<List<String>, Int>? = null
 
@@ -202,6 +202,15 @@ class ConnectMachine(
     fun isOnlineActive(): Boolean = !closed && runCatching { handle.isOnlineActive() }.getOrDefault(false)
     fun isOfflineLocal(): Boolean = !closed && runCatching { handle.isOfflineLocal() }.getOrDefault(false)
     fun outputInhibited(): Boolean = !closed && runCatching { handle.outputInhibited() }.getOrDefault(false)
+
+    /** True while this device paused playback locally and still holds the exact live queue version in its engine. */
+    fun isLocallyPausedOn(queueId: String?, itemsVersion: Long?): Boolean {
+        if (closed || queueId == null || itemsVersion == null) return false
+        if (isOnlineActive() || isOfflineLocal()) return false
+        val live = latestLive ?: return false
+        val remoteActive = live.activePlayer != null && live.activePlayer.deviceId != deviceId
+        return !remoteActive && installedQueueKey == (queueId to itemsVersion)
+    }
 
     fun currentInstallSeq(): Long = installedQueueFlow.value?.second ?: 0L
 
@@ -393,6 +402,13 @@ class ConnectMachine(
         } else null
         val hydrated = raw.copy(queue = hydratedQueue)
         latestLive = hydrated
+        // If another device took over playback while we held a locally paused queue in the engine,
+        // stop and clear our local engine immediately so no stale track lingers.
+        val remoteActive = hydrated.activePlayer != null && hydrated.activePlayer.deviceId != deviceId
+        if (remoteActive && !handle.isOnlineActive() && !handle.isOfflineLocal() && installedQueueKey != null) {
+            installedQueueKey = null
+            player?.stop()
+        }
         store.apply(LiveInput.Updated(hydrated, monotonicMs()))
         onLiveChanged(hydrated)
 
@@ -459,11 +475,17 @@ class ConnectMachine(
                         cached.queue.itemsVersion >= liveQueue.itemsVersion
                 )
                 if (canUseCached) {
-                    // Same occurrence in the exact same installed queue (e.g. Previous at >3s): seek without rebuilding.
-                    if (sameInstalledQueue && cur.playing && cur.songId == cmd.songId && cur.index == targetIdx &&
+                    // Same occurrence in the exact same installed queue (e.g. Previous at >3s or resuming a local pause):
+                    // seek/play in place without rebuilding the ExoPlayer timeline.
+                    if (sameInstalledQueue && cur.songId == cmd.songId && cur.index == targetIdx &&
                         cached.songs.containsKey(cmd.songId)
                     ) {
-                        p.seek(posMs)
+                        if (cur.playing) {
+                            p.seek(posMs)
+                        } else {
+                            if (kotlin.math.abs(p.positionMs() - posMs) > 250L) p.seek(posMs)
+                            p.play()
+                        }
                         installedQueueFlow.value = queueId to ++installSeq
                     } else {
                         val entries = liveQueue.entries ?: queueEntries[queueId]?.second
@@ -491,8 +513,14 @@ class ConnectMachine(
                 queueFetchRetryJob?.cancel()
                 queueFetchRetryJob = null
                 queueFetchRetryAttempt = 0
-                if (handle.isOfflineLocal()) {
-                    // Keep the local queue and cursor intact when paused offline.
+                val live = latestLive
+                val remoteActive = live?.activePlayer != null && live.activePlayer.deviceId != deviceId
+                val q = live?.queue
+                val keepPausedLocally = !remoteActive && installedQueueKey != null && p?.state?.value?.finished != true &&
+                    q != null && !q.finished && !q.resolvedItems.isNullOrEmpty()
+                if (handle.isOfflineLocal() || keepPausedLocally) {
+                    // Keep the local queue and cursor intact when paused locally (online or offline),
+                    // so DeepSleep keeps the foreground grace and Android Auto/resume keep the local copy.
                     p?.pause()
                 } else {
                     installedQueueKey = null
