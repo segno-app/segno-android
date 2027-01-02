@@ -243,9 +243,9 @@ class SegnoQaStateGuard(unittest.TestCase):
         self.assertLess(switch.index('liveWithNoPlayer('), switch.index('"switch"'))
         self.assertIn('if (target.items.isNotEmpty()) switch.put("index"', back, 'never an index for an empty queue')
         edit = function(code, 'edit')
-        self.assertLess(edit.index('liveWithNoPlayer("edit $op").queue?.queueId'), edit.index('"/api/v1/live/edit"'),
+        self.assertLess(edit.index('liveWithNoPlayer("edit $action").queue?.queueId != TEST_QUEUE_ID'), edit.index('"/api/v1/live/command"'),
                         'edits check the live queue and that no player is present first')
-        self.assertIn('edited != TEST_QUEUE_ID', edit)
+        self.assertIn('?.optString("id") != TEST_QUEUE_ID', edit)
         fill = function(code, 'fillTestQueue')
         order = [fill.index(s) for s in ('quiet(api, problems).all', 'switchTo(', 'replaceSongs(', 'edit(')]
         self.assertEqual(order, sorted(order))
@@ -254,10 +254,10 @@ class SegnoQaStateGuard(unittest.TestCase):
         code = '\n'.join(line for _, line in code_lines(RULE))
         actions = set(re.findall(r'put\("action",\s*"(\w+)"\)', code))
         ops = set(re.findall(r'put\("op",\s*"(\w+)"\)', code))
-        self.assertTrue(actions and ops, 'no commands or edits found: is the scan still matching the rule?')
-        self.assertLessEqual(actions, {'pause', 'switch', 'jump'}, f'the rule sends {actions}')
+        self.assertTrue(actions, 'no commands found: is the scan still matching the rule?')
+        self.assertLessEqual(actions, {'pause', 'switch', 'jump', 'edit_remove', 'edit_insert'}, f'the rule sends {actions}')
         self.assertLessEqual(ops, {'remove', 'append'}, f'the rule edits with {ops}')
-        self.assertNotRegex(code, r'"(?:load|new)"', 'the rule names a queue-creating command')
+        self.assertNotRegex(code, r'"(?:load|new|new_queue)"', 'the rule names a queue-creating command')
 
     def test_segno_qa_tests_never_create_queues(self):
         """devices.md: on QA-Segno a test plays only the rule's test queue (`useTestQueue`), resumed with Play. The whole
