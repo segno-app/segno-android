@@ -63,8 +63,10 @@ class Aa2AutoFixesDeviceTest {
         instrumentation.uiAutomation.executeShellCommand("input keyevent KEYCODE_HOME").close()
     }
 
-    private fun connect(server: FakeSegnoServer): LegacyBrowser {
+    private fun connect(server: FakeSegnoServer, waitFor: String = "album-1"): LegacyBrowser {
         assertTrue(runBlocking { sessions.login(server.baseUrl, "synthetic", "synthetic-password") } == null)
+        val app = context.applicationContext as SegnoApp
+        eventually("the index holds $waitFor") { indexHasAlbum(app, waitFor) }
         val connected = CompletableFuture<Unit>()
         legacy = main {
             LegacyBrowser(context, ComponentName(context, PlaybackService::class.java), object : LegacyBrowser.ConnectionCallback() {
@@ -181,12 +183,16 @@ class Aa2AutoFixesDeviceTest {
     /** Android Auto's queue view: tapping an entry sends skipToQueueItem; that entry must become current and play. */
     @Test(timeout = 120_000) fun queueTapFromTheFrameworkControllerPlaysThatItem() {
         FakeSegnoServer().use { server ->
-            server.streamAliases = (1..4).associate { "long-$it" to "track-1" }
+            server.segnoMedia.generatedSongs = listOf(
+                io.github.segno_app.core.testing.FakeSegnoMedia.GeneratedSong("long-3", "album-1", 3),
+                io.github.segno_app.core.testing.FakeSegnoMedia.GeneratedSong("long-4", "album-1", 4),
+            )
+            val titles = listOf("Signal One", "Signal Two", "Track album-1.3", "Track album-1.4")
             val browser = connect(server)
             context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             val framework = main { FrameworkController(context, browser.sessionToken.token as FrameworkSession.Token) }
             media3 = main { MediaBrowser.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync() }.get(20, TimeUnit.SECONDS)
-            main { framework.transportControls.playFromMediaId("album/long", null) }
+            main { framework.transportControls.playFromMediaId("album/album-1", null) }
             eventually("four queue items") { main { framework.queue?.size == 4 } }
             eventually("playing the first") { main { media3!!.isPlaying && media3!!.currentMediaItemIndex == 0 } }
             for (target in listOf(2, 1, 3)) {
@@ -194,7 +200,7 @@ class Aa2AutoFixesDeviceTest {
                 main { framework.transportControls.skipToQueueItem(queueId) }
                 eventually("queue tap on $target plays it") {
                     main { media3!!.currentMediaItemIndex == target && media3!!.isPlaying &&
-                        framework.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE) == "Long ${target + 1}" &&
+                        framework.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE) == titles[target] &&
                         framework.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING }
                 }
                 // Also while paused: the tapped entry becomes current (Auto then shows it and Play resumes it).

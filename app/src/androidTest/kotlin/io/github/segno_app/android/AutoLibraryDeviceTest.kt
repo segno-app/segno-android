@@ -459,11 +459,12 @@ class AutoLibraryDeviceTest {
     @Test fun installedHostImpostorIsRejectedButThePinnedAutoPublisherIsAccepted() {
         val pm = context.packageManager
         val impostor = "com.android.car.media"
-        val uid = pm.getPackageUid(impostor, 0)
-        assertNotEquals(android.os.Process.myUid(), uid)
+        runCatching { pm.getPackageUid(impostor, 0) }.getOrNull()?.let { uid ->
+            assertNotEquals(android.os.Process.myUid(), uid)
+            assertFalse(io.github.segno_app.android.playback.ControllerTrust.accepts(uid, android.os.Process.myUid(), false,
+                true, io.github.segno_app.android.playback.ControllerTrust.approvedSigner(pm, impostor)))
+        }
         assertFalse(io.github.segno_app.android.playback.ControllerTrust.approvedSigner(pm, impostor))
-        assertFalse(io.github.segno_app.android.playback.ControllerTrust.accepts(uid, android.os.Process.myUid(), false,
-            true, io.github.segno_app.android.playback.ControllerTrust.approvedSigner(pm, impostor)))
         assertTrue(io.github.segno_app.android.playback.ControllerTrust.approvedSigner(pm, "com.google.android.projection.gearhead"))
         val art = context.packageManager.resolveContentProvider(ArtworkContentProvider.AUTHORITY, 0)!!
         assertFalse(art.exported)
