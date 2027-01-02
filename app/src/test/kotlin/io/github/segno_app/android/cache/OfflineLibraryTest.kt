@@ -854,16 +854,14 @@ class OfflineLibraryTest {
     @Test fun expiryPausesWhileTheServerIsUnreachable() = runBlocking {
         reachable = false
         val host = library()
-        eventually("checked") { !host.serverReachable.value }
-        assertFalse(cache.expiring)
+        eventually("checked") { !host.serverReachable.value && !cache.expiring }
         network.value = NetworkState(available = false, unmetered = false)
         changes.tryEmit(Unit)
         delay(200)
         assertFalse(cache.expiring)
         reachable = true
         network.value = wifi; changes.tryEmit(Unit)
-        eventually("reachable again") { host.serverReachable.value }
-        assertTrue(cache.expiring)
+        eventually("reachable again") { host.serverReachable.value && cache.expiring }
     }
 
     /** BAT-2c: no ping without a network; expiry stops as for a failed ping, nothing expires; the ping is back online. */
@@ -882,8 +880,7 @@ class OfflineLibraryTest {
         assertTrue("nothing expired or deleted", cache.contains("track-1"))
         network.value = NetworkState(available = true, unmetered = true); changes.tryEmit(Unit)
         // OF-1b: back after two answers 2 s apart (the first probe's success schedules the second).
-        eventually("pinged online") { pings.get() == 2 && host.serverReachable.value }
-        assertTrue(cache.expiring)
+        eventually("pinged online") { pings.get() == 2 && host.serverReachable.value && cache.expiring }
     }
 
     /** OF-1b (was BAT-2c r1): a server answer that just arrived settles reachability: no ping, nothing skipped, the clock runs. */
@@ -909,8 +906,7 @@ class OfflineLibraryTest {
         r.gate = gate
         gate.failed()
         val host = library(reachability = r)
-        eventually("pinged during the backoff") { pings.get() == 1 && host.serverReachable.value }
-        assertTrue(cache.expiring)
+        eventually("pinged during the backoff") { pings.get() == 1 && host.serverReachable.value && cache.expiring }
     }
 
     /** Signal-only capability changes keep the download backoff; only a real switch resets it. Fake clock. */
